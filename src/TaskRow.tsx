@@ -1,0 +1,361 @@
+import { useEffect, useRef, useState } from 'react';
+import type { Task } from './types/task';
+import type { Project } from './types/project';
+import { formatClock, formatDuration, localDateTimeInput } from './date';
+
+type Props = {
+  task: Task;
+  disabled: boolean;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  canAddSubtask: boolean;
+  isNested: boolean;
+  projectTitle?: string;
+  todayDay: string;
+  onSetDueDay: (id: string, dueDay: string | null) => Promise<void>;
+  onScheduleForToday: (id: string) => Promise<void>;
+  onSetDueWithTime: (id: string, dueWithTime: number | null) => Promise<void>;
+  onSetTimeEstimate: (id: string, timeEstimate: number | null) => Promise<void>;
+  backlogEnabled: boolean;
+  onSetBacklog: (id: string, isBacklog: boolean) => Promise<void>;
+  onUpdateTitle: (id: string, title: string) => Promise<boolean>;
+  onSetDone: (id: string, isDone: boolean) => Promise<void>;
+  onMoveTask: (id: string, direction: 'up' | 'down' | 'top' | 'bottom') => Promise<void>;
+  onDuplicateTask: (id: string) => Promise<void>;
+  availableProjects: Project[];
+  nestTargets: Task[];
+  onMoveToProject: (id: string, projectId: string) => Promise<void>;
+  onPromoteSubtask: (id: string) => Promise<void>;
+  onNestTask: (id: string, parentId: string) => Promise<void>;
+  onRequestDelete: (task: Task) => void;
+  onRequestNotes: (task: Task) => void;
+  onRequestTags: (task: Task) => void;
+  timerRunning: boolean;
+  elapsedMs: number;
+  todayMs: number;
+  onStartTimer: (id: string) => Promise<void>;
+  onStopTimer: () => Promise<void>;
+  onRequestAddSubtask: (task: Task, origin: HTMLLIElement) => void;
+};
+
+export default function TaskRow({
+  task,
+  disabled,
+  canMoveUp,
+  canMoveDown,
+  canAddSubtask,
+  isNested,
+  projectTitle,
+  todayDay,
+  onSetDueDay,
+  onScheduleForToday,
+  onSetDueWithTime,
+  onSetTimeEstimate,
+  backlogEnabled,
+  onSetBacklog,
+  onUpdateTitle,
+  onSetDone,
+  onMoveTask,
+  onDuplicateTask,
+  availableProjects,
+  nestTargets,
+  onMoveToProject,
+  onPromoteSubtask,
+  onNestTask,
+  onRequestDelete,
+  onRequestNotes,
+  onRequestTags,
+  timerRunning,
+  elapsedMs,
+  todayMs,
+  onStartTimer,
+  onStopTimer,
+  onRequestAddSubtask,
+}: Props) {
+  const row = useRef<HTMLLIElement>(null);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(task.title);
+  const cancelling = useRef(false);
+  const saving = useRef(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
+  const [projectPickerOpen, setProjectPickerOpen] = useState(false);
+  const [nestPickerOpen, setNestPickerOpen] = useState(false);
+
+  useEffect(() => {
+    if (!menuPosition) return;
+    const closeOnOutsideClick = (event: PointerEvent) => {
+      if (!menuRef.current?.contains(event.target as Node)) setMenuPosition(null);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setMenuPosition(null);
+        row.current?.focus();
+      }
+    };
+    const closeOnScroll = (event: Event) => {
+      if (!(event.target instanceof Node && menuRef.current?.contains(event.target))) setMenuPosition(null);
+    };
+    document.addEventListener('pointerdown', closeOnOutsideClick);
+    document.addEventListener('keydown', closeOnEscape);
+    window.addEventListener('scroll', closeOnScroll, true);
+    requestAnimationFrame(() => menuRef.current?.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus());
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsideClick);
+      document.removeEventListener('keydown', closeOnEscape);
+      window.removeEventListener('scroll', closeOnScroll, true);
+    };
+  }, [menuPosition, projectPickerOpen]);
+
+  function openMenu(x: number, y: number) {
+    if (disabled || editing) return;
+    setProjectPickerOpen(false);
+    setNestPickerOpen(false);
+    setMenuPosition({
+      x: Math.max(8, Math.min(x, window.innerWidth - 216)),
+      y: Math.max(8, Math.min(y, window.innerHeight - 430)),
+    });
+  }
+
+  function closeMenu() {
+    setMenuPosition(null);
+    setProjectPickerOpen(false);
+    setNestPickerOpen(false);
+    row.current?.focus();
+  }
+
+  function startEditing() {
+    setDraft(task.title);
+    setEditing(true);
+  }
+
+  async function finishEditing() {
+    if (saving.current) return;
+    if (cancelling.current) {
+      cancelling.current = false;
+      setEditing(false);
+      return;
+    }
+    if (!draft.trim() || draft.trim() === task.title) {
+      setEditing(false);
+      return;
+    }
+
+    saving.current = true;
+    try {
+      if (await onUpdateTitle(task.id, draft)) setEditing(false);
+    } finally {
+      saving.current = false;
+    }
+  }
+
+  async function move(direction: 'up' | 'down' | 'top' | 'bottom') {
+    await onMoveTask(task.id, direction);
+    requestAnimationFrame(() => row.current?.focus());
+  }
+
+  return (
+    <li
+      id={`task-${task.id}`}
+      ref={row}
+      className={task.isDone ? 'task-row is-done' : 'task-row'}
+      data-subtask={isNested ? 'true' : undefined}
+      tabIndex={0}
+      onContextMenu={(event) => {
+        if (editing) return;
+        event.preventDefault();
+        const bounds = event.currentTarget.getBoundingClientRect();
+        openMenu(event.clientX || bounds.left + 24, event.clientY || bounds.bottom);
+      }}
+      onKeyDown={(event) => {
+        if (event.target === event.currentTarget && (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) {
+          event.preventDefault();
+          const bounds = event.currentTarget.getBoundingClientRect();
+          openMenu(bounds.left + 24, bounds.bottom);
+        } else if (event.target === event.currentTarget && event.altKey && event.key === 'ArrowUp' && canMoveUp) {
+          event.preventDefault();
+          void move('up');
+        } else if (event.target === event.currentTarget && event.altKey && event.key === 'ArrowDown' && canMoveDown) {
+          event.preventDefault();
+          void move('down');
+        } else if (event.target === event.currentTarget && event.key === 'Backspace') {
+          event.preventDefault();
+          onRequestDelete(task);
+        } else if (event.target === event.currentTarget && canAddSubtask && event.key.toLowerCase() === 'a' && !event.altKey && !event.ctrlKey && !event.metaKey) {
+          event.preventDefault();
+          if (row.current) onRequestAddSubtask(task, row.current);
+        }
+      }}
+    >
+      <input
+        type="checkbox"
+        checked={task.isDone}
+        disabled={disabled}
+        onChange={(event) => void onSetDone(task.id, event.target.checked)}
+        aria-label={task.isDone ? `Reabrir ${task.title}` : `Concluir ${task.title}`}
+      />
+      <div className="task-main">
+        {editing ? (
+          <textarea
+            autoFocus
+            aria-label="Título da tarefa"
+            value={draft}
+            rows={1}
+            onChange={(event) => setDraft(event.target.value)}
+            onBlur={() => void finishEditing()}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') {
+                cancelling.current = true;
+                event.currentTarget.blur();
+              } else if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault();
+                event.currentTarget.blur();
+              }
+            }}
+          />
+        ) : (
+          <button
+            className="task-title"
+            type="button"
+            disabled={disabled}
+            onClick={startEditing}
+            aria-label={`Editar ${task.title}`}
+          >
+            {task.title}
+          </button>
+        )}
+        {(projectTitle || task.notes || task.dueWithTime !== null || task.dueDay || task.tags.length > 0 || timerRunning || task.timeSpent > 0 || todayMs > 0 || task.timeEstimate !== null) && (
+          <div className="task-inline-meta">
+            {projectTitle && <span className="task-meta">{projectTitle}</span>}
+            {task.dueWithTime !== null ? (
+              <span className="task-meta">{new Date(task.dueWithTime).toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' })}</span>
+            ) : task.dueDay && <span className="task-meta">{task.dueDay}</span>}
+            {(timerRunning || task.timeSpent > 0) && (
+              <button
+                className={timerRunning ? 'task-timer is-running' : 'task-timer'}
+                type="button"
+                disabled={disabled}
+                onClick={() => (timerRunning ? void onStopTimer() : void onStartTimer(task.id))}
+                aria-label={timerRunning ? `Parar contagem de ${task.title}` : `Iniciar contagem de ${task.title}`}
+              >
+                {timerRunning ? `● ${formatClock(task.timeSpent + elapsedMs)}` : formatDuration(task.timeSpent)}
+              </button>
+            )}
+            {todayMs > 0 && <span className="task-meta">hoje {formatDuration(todayMs)}</span>}
+            {task.timeEstimate !== null && <span className="task-meta">de {formatDuration(task.timeEstimate)}</span>}
+            {task.notes && <button className="task-notes-indicator" type="button" disabled={disabled} onClick={() => onRequestNotes(task)} aria-label={`Editar notas de ${task.title}`}>Notas</button>}
+            {task.tags.length > 0 && (
+              <span className="task-tags">
+                {task.tags.map((tag) => (
+                  <button
+                    key={tag.id}
+                    type="button"
+                    className="tag-chip"
+                    disabled={disabled}
+                    onClick={() => onRequestTags(task)}
+                    aria-label={`Etiqueta ${tag.title} em ${task.title}`}
+                  >
+                    {tag.title}
+                  </button>
+                ))}
+              </span>
+            )}
+          </div>
+        )}
+      </div>
+      <button
+        className="task-menu-button"
+        type="button"
+        disabled={disabled}
+        aria-label={`Ações de ${task.title}`}
+        aria-haspopup="menu"
+        aria-expanded={menuPosition !== null}
+        onClick={(event) => {
+          if (menuPosition) {
+            setMenuPosition(null);
+          } else {
+            const bounds = event.currentTarget.getBoundingClientRect();
+            openMenu(bounds.left, bounds.bottom + 4);
+          }
+        }}
+      >
+        ⋮
+      </button>
+      {menuPosition && (
+        <div
+          ref={menuRef}
+          className="task-context-menu"
+          role="menu"
+          aria-label={`Ações de ${task.title}`}
+          style={{ left: menuPosition.x, top: menuPosition.y, maxHeight: Math.max(0, window.innerHeight - menuPosition.y - 8) }}
+          onContextMenu={(event) => event.stopPropagation()}
+          onKeyDown={(event) => {
+            if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+            event.preventDefault();
+            const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? []);
+            const index = items.indexOf(document.activeElement as HTMLButtonElement);
+            const next = event.key === 'ArrowDown' ? (index + 1) % items.length : (index - 1 + items.length) % items.length;
+            items[next]?.focus();
+          }}
+        >
+          {projectPickerOpen ? (
+            <>
+              <button role="menuitem" type="button" onClick={() => setProjectPickerOpen(false)}>← Voltar às ações</button>
+              <div className="task-menu-separator" role="separator" />
+              {availableProjects.map((project) => (
+                <button key={project.id} role="menuitem" type="button" title={project.title} onClick={() => { closeMenu(); void onMoveToProject(task.id, project.id); }}>
+                  {project.title}
+                </button>
+              ))}
+            </>
+          ) : nestPickerOpen ? (
+            <>
+              <button role="menuitem" type="button" onClick={() => setNestPickerOpen(false)}>← Voltar às ações</button>
+              <div className="task-menu-separator" role="separator" />
+              {nestTargets.map((target) => (
+                <button key={target.id} role="menuitem" type="button" title={target.title} onClick={() => { closeMenu(); void onNestTask(task.id, target.id); }}>
+                  {target.title}
+                </button>
+              ))}
+            </>
+          ) : (
+            <>
+              <button role="menuitem" type="button" onClick={() => { closeMenu(); startEditing(); }}>Editar título</button>
+              <button role="menuitem" type="button" onClick={() => { closeMenu(); void onSetDone(task.id, !task.isDone); }}>{task.isDone ? 'Reabrir' : 'Concluir'}</button>
+              <button role="menuitem" type="button" onClick={() => { closeMenu(); onRequestNotes(task); }}>Editar notas</button>
+              <button role="menuitem" type="button" onClick={() => { closeMenu(); onRequestTags(task); }}>Etiquetas…</button>
+              {timerRunning
+                ? <button role="menuitem" type="button" onClick={() => { closeMenu(); void onStopTimer(); }}>Parar contagem</button>
+                : <button role="menuitem" type="button" onClick={() => { closeMenu(); void onStartTimer(task.id); }}>Iniciar contagem</button>}
+              <label className="task-menu-date">Data
+                <input type="date" defaultValue={task.dueDay ?? ''} onChange={(event) => { const day = event.target.value || null; closeMenu(); void onSetDueDay(task.id, day); }} />
+              </label>
+              <label className="task-menu-date">Estimativa (min)
+                <input type="number" min="0" step="5" defaultValue={task.timeEstimate !== null ? Math.round(task.timeEstimate / 60_000) : ''} onChange={(event) => { const raw = event.target.value.trim(); const minutes = raw === '' ? null : Number(raw); if (minutes !== null && (!Number.isFinite(minutes) || minutes < 0)) return; closeMenu(); void onSetTimeEstimate(task.id, minutes === null ? null : Math.round(minutes * 60_000)); }} />
+              </label>
+              <label className="task-menu-date">Data e hora
+                <input type="datetime-local" defaultValue={task.dueWithTime !== null ? localDateTimeInput(task.dueWithTime) : `${task.dueDay ?? todayDay}T09:00`} onChange={(event) => { const timestamp = new Date(event.target.value).getTime(); if (!Number.isFinite(timestamp)) return; closeMenu(); void onSetDueWithTime(task.id, timestamp); }} />
+              </label>
+              {(task.dueDay !== todayDay || task.dueWithTime !== null) && <button role="menuitem" type="button" onClick={() => { closeMenu(); void onScheduleForToday(task.id); }}>Agendar para hoje</button>}
+              {(task.dueDay || task.dueWithTime !== null) && <button role="menuitem" type="button" onClick={() => { closeMenu(); void onSetDueDay(task.id, null); }}>Limpar data</button>}
+              {!task.parentId && canAddSubtask && <button role="menuitem" type="button" onClick={() => { closeMenu(); if (row.current) onRequestAddSubtask(task, row.current); }}>Adicionar subtarefa</button>}
+              {!task.parentId && !task.isDone && <button role="menuitem" type="button" onClick={() => { closeMenu(); void onDuplicateTask(task.id); }}>Duplicar</button>}
+              {!task.parentId && availableProjects.length > 0 && <button role="menuitem" type="button" onClick={() => setProjectPickerOpen(true)}>Mover para outro projeto…</button>}
+              {!task.parentId && !task.isDone && nestTargets.length > 0 && <button role="menuitem" type="button" onClick={() => setNestPickerOpen(true)}>Mover para dentro de…</button>}
+              {!task.parentId && backlogEnabled && <button role="menuitem" type="button" onClick={() => { closeMenu(); void onSetBacklog(task.id, !task.isBacklog); }}>{task.isBacklog ? 'Mover para tarefas' : 'Mover para backlog'}</button>}
+              {task.parentId && <button role="menuitem" type="button" onClick={() => { closeMenu(); void onPromoteSubtask(task.id); }}>Converter em tarefa principal</button>}
+              <div className="task-menu-separator" role="separator" />
+              <button role="menuitem" type="button" disabled={!canMoveUp} onClick={() => { closeMenu(); void move('up'); }}>Mover para cima</button>
+              <button role="menuitem" type="button" disabled={!canMoveDown} onClick={() => { closeMenu(); void move('down'); }}>Mover para baixo</button>
+              <button role="menuitem" type="button" disabled={!canMoveUp} onClick={() => { closeMenu(); void move('top'); }}>Mover para o início</button>
+              <button role="menuitem" type="button" disabled={!canMoveDown} onClick={() => { closeMenu(); void move('bottom'); }}>Mover para o fim</button>
+              <div className="task-menu-separator" role="separator" />
+              <button role="menuitem" type="button" className="task-menu-delete" onClick={() => { closeMenu(); onRequestDelete(task); }}>Eliminar…</button>
+            </>
+          )}
+        </div>
+      )}
+    </li>
+  );
+}
