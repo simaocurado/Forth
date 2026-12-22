@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
-import { localDayBounds, localDayKey } from '../../lib/date';
+import { localDayBounds, localDayKey, formatDuration } from '../../lib/date';
 import type { Task } from '../../types/task';
 import { INBOX_PROJECT_ID, type Project } from '../../types/project';
 import Icon from '../../components/Icon';
+import { Dialog, DialogHeader } from '../../components/Dialog';
 import { layoutScheduleItems } from './scheduleLayout';
 import { rangeForScheduleDrag } from './scheduleDrag';
 
@@ -105,8 +106,10 @@ export default function ScheduleView({ todayDay, refreshKey, projects, onOpenTas
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const [eventPreview, setEventPreview] = useState<EventPreview | null>(null);
   const [draggingEventId, setDraggingEventId] = useState<string | null>(null);
+  const [selectedTaskEvent, setSelectedTaskEvent] = useState<{ task: Task; dayKey: string; startMinute: number; endMinute: number } | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const loadedWeekRef = useRef('');
   const dragRef = useRef<SlotDrag | null>(null);
@@ -150,6 +153,7 @@ export default function ScheduleView({ todayDay, refreshKey, projects, onOpenTas
     localStorage.setItem('forth-schedule-view', viewMode);
     cancelScheduleDrag();
     setDraft(null);
+    setConfirmRemove(false);
     setError(null);
   }, [viewMode]);
 
@@ -204,6 +208,7 @@ export default function ScheduleView({ todayDay, refreshKey, projects, onOpenTas
 
   function openDraft(day: string, startMinute: number, block?: CalendarBlock, endMinute = Math.min(1439, startMinute + 60)) {
     const weekday = new Date(`${day}T12:00:00`).getDay();
+    setConfirmRemove(false);
     setError(null);
     setDraft(block ? {
       mode: 'block', id: block.id, title: block.title, projectId: defaultProjectId(), day: block.day ?? day, weekday: block.weekday ?? weekday,
@@ -216,6 +221,7 @@ export default function ScheduleView({ todayDay, refreshKey, projects, onOpenTas
 
   function closeDraft() {
     setDraft(null);
+    setConfirmRemove(false);
     setError(null);
   }
 
@@ -446,8 +452,15 @@ export default function ScheduleView({ todayDay, refreshKey, projects, onOpenTas
       suppressClickRef.current = false;
       return;
     }
-    if (item.kind === 'task' && item.task) onOpenTask(item.task);
-    else if (item.block) openDraft(item.key, item.block.startMinute, item.block);
+    if (item.kind === 'task' && item.task) {
+      setSelectedTaskEvent({ task: item.task, dayKey: item.key, startMinute: item.startMinute, endMinute: item.endMinute });
+    } else if (item.block) {
+      if (item.block.source !== 'local') {
+        setError('Este bloco vem de uma fonte externa e não pode ser editado aqui.');
+        return;
+      }
+      openDraft(item.key, item.block.startMinute, item.block);
+    }
   }
 
   function dayEvents(key: string, weekday: number): DayEvent[] {
@@ -529,7 +542,7 @@ export default function ScheduleView({ todayDay, refreshKey, projects, onOpenTas
   }
 
   async function remove() {
-    if (!draft?.id || saving || !window.confirm('Eliminar este bloco do horário?')) return;
+    if (!draft?.id || saving) return;
     setSaving(true);
     setError(null);
     try {
@@ -605,7 +618,7 @@ export default function ScheduleView({ todayDay, refreshKey, projects, onOpenTas
               style={eventStyle(item.startMinute, item.endMinute, (item as DayEvent & { lane: number; lanes: number }).lane, (item as DayEvent & { lanes: number }).lanes)}
               onPointerDown={(event) => startEventInteraction(event, item, 'move')}
               onClick={() => handleEventClick(item)}
-              title={`${item.title} · ${timeText(item.startMinute)}–${timeText(item.endMinute)} · Arrasta para mover; usa a pega inferior para alterar a duração`}
+              title={`${item.title} · ${timeText(item.startMinute)}–${timeText(item.endMinute)} · ${item.kind === 'task' ? 'Clica para ver a tarefa' : 'Clica para editar ou eliminar'} · Arrasta para mover; usa a pega inferior para alterar a duração`}
             >
               <strong>{item.title}</strong>
               <small>{timeText(item.startMinute)}–{timeText(item.endMinute)}{item.kind === 'block' && item.block?.weekday !== null ? ' · semanal' : item.kind === 'task' ? ' · tarefa' : ''}</small>
@@ -621,8 +634,63 @@ export default function ScheduleView({ todayDay, refreshKey, projects, onOpenTas
       </div>
     </div>
     )}
+    {selectedTaskEvent && (() => {
+      const task = selectedTaskEvent.task;
+      const projectTitle = projects.find((project) => project.id === task.projectId)?.title ?? 'Caixa de entrada';
+      const dayLabel = capitalize(parseDay(selectedTaskEvent.dayKey).toLocaleDateString('pt-PT', { weekday: 'long', day: 'numeric', month: 'long' }));
+      const durationMs = Math.max(1, selectedTaskEvent.endMinute - selectedTaskEvent.startMinute) * 60_000;
+      return (
+        <Dialog
+          onClose={() => setSelectedTaskEvent(null)}
+          className="confirm-dialog schedule-task-dialog dialog-form"
+          labelledBy="schedule-task-title"
+          describedBy="schedule-task-description"
+          initialFocusSelector=".dialog-actions .secondary"
+        >
+          <DialogHeader
+            icon="task_alt"
+            title={task.title}
+            titleId="schedule-task-title"
+            description={projectTitle}
+            descriptionId="schedule-task-description"
+            onClose={() => setSelectedTaskEvent(null)}
+          />
+          <div className="schedule-task-summary">
+            <div className="schedule-task-summary-item">
+              <span className="schedule-task-summary-icon"><Icon name="event" /></span>
+              <div><small>Quando</small><strong>{dayLabel} · {timeText(selectedTaskEvent.startMinute)}–{timeText(selectedTaskEvent.endMinute)}</strong></div>
+            </div>
+            <div className="schedule-task-summary-item">
+              <span className="schedule-task-summary-icon"><Icon name="timer" /></span>
+              <div><small>Duração</small><strong>{formatDuration(durationMs)}</strong></div>
+            </div>
+            <div className="schedule-task-summary-item">
+              <span className="schedule-task-summary-icon"><Icon name="flag" /></span>
+              <div><small>Estado</small><strong>{task.isDone ? 'Concluída' : 'Por concluir'}</strong></div>
+            </div>
+          </div>
+          {task.notes.trim() && (
+            <div className="schedule-task-notes">
+              <span><Icon name="notes" /></span>
+              <p>{task.notes}</p>
+            </div>
+          )}
+          <div className="dialog-actions">
+            <button type="button" className="secondary" onClick={() => setSelectedTaskEvent(null)}>Fechar</button>
+            <button type="button" className="primary schedule-task-open" onClick={() => { setSelectedTaskEvent(null); onOpenTask(task); }}>
+              <Icon name="open_in_new" />Ir para tarefa
+            </button>
+          </div>
+        </Dialog>
+      );
+    })()}
     {draft && <div className="dialog-backdrop" onMouseDown={(event) => { if (!saving && event.target === event.currentTarget) closeDraft(); }}>
-      <form className="confirm-dialog schedule-edit-dialog" role="dialog" aria-modal="true" aria-labelledby="schedule-edit-title" onSubmit={(event) => void save(event)} onKeyDown={(event) => { if (event.key === 'Escape' && !saving) closeDraft(); }}>
+      <form className="confirm-dialog schedule-edit-dialog" role="dialog" aria-modal="true" aria-labelledby="schedule-edit-title" onSubmit={(event) => void save(event)} onKeyDown={(event) => {
+        if (event.key !== 'Escape' || saving) return;
+        event.preventDefault();
+        if (confirmRemove) setConfirmRemove(false);
+        else closeDraft();
+      }}>
         <div className="schedule-edit-head">
           <span className="schedule-edit-head-icon"><Icon name={draft.id ? 'edit_calendar' : draft.mode === 'task' ? 'task_alt' : 'schedule'} /></span>
           <div>
@@ -648,11 +716,32 @@ export default function ScheduleView({ todayDay, refreshKey, projects, onOpenTas
           <label htmlFor="schedule-end"><span>Fim</span><input id="schedule-end" type="time" required value={draft.end} disabled={saving} onChange={(event) => setDraft({ ...draft, end: event.target.value })} /></label>
         </div>
         {draft.mode === 'task' && !draft.id && <p className="schedule-edit-hint"><Icon name="task_alt" />A duração definida em Início/Fim fica guardada como estimativa da tarefa e podes ajustá-la depois no horário.</p>}
+        {draft.id && <p className="schedule-edit-hint"><Icon name="drag_indicator" />Podes mover este bloco arrastando-o no horário e alterar a duração pela pega inferior.</p>}
+        {confirmRemove && (
+          <div className="schedule-remove-confirm" role="alert">
+            <span className="schedule-remove-confirm-icon"><Icon name="warning" /></span>
+            <div>
+              <strong>Eliminar este bloco?</strong>
+              <p>«{draft.title.trim() || 'Bloco sem título'}» será removido do horário. Esta ação não pode ser desfeita.</p>
+            </div>
+          </div>
+        )}
         {error && <p className="error" role="alert">{error}</p>}
         <div className="dialog-actions">
-          {draft.id && <button type="button" className="schedule-remove-time" disabled={saving} onClick={() => void remove()}>Eliminar bloco</button>}
-          <button type="button" className="secondary" disabled={saving} onClick={closeDraft}>Cancelar</button>
-          <button type="submit" className="primary" disabled={saving || !draft.title.trim()}>{saving ? 'A guardar…' : draft.id ? 'Guardar alterações' : draft.mode === 'task' ? 'Criar tarefa' : 'Criar bloco'}</button>
+          {confirmRemove ? (
+            <>
+              <button type="button" className="secondary" autoFocus disabled={saving} onClick={() => setConfirmRemove(false)}>Manter bloco</button>
+              <button type="button" className="destructive" disabled={saving} onClick={() => void remove()}>
+                <Icon name="delete" />{saving ? 'A eliminar…' : 'Eliminar bloco'}
+              </button>
+            </>
+          ) : (
+            <>
+              {draft.id && <button type="button" className="schedule-remove-time" disabled={saving} onClick={() => setConfirmRemove(true)}><Icon name="delete_outline" />Eliminar bloco</button>}
+              <button type="button" className="secondary" disabled={saving} onClick={closeDraft}>Cancelar</button>
+              <button type="submit" className="primary" disabled={saving || !draft.title.trim()}>{saving ? 'A guardar…' : draft.id ? 'Guardar alterações' : draft.mode === 'task' ? 'Criar tarefa' : 'Criar bloco'}</button>
+            </>
+          )}
         </div>
       </form>
     </div>}

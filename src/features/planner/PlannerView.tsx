@@ -4,6 +4,7 @@ import Icon from '../../components/Icon';
 import { formatDuration, localDayBounds, localDayKey, logicalDayKey } from '../../lib/date';
 import type { Task } from '../../types/task';
 import { isTaskDrag, readDraggedTask, setDraggedTask } from '../schedule/taskDrag';
+import PlannerCapacityDialog from './PlannerCapacityDialog';
 
 type Props = {
   todayDay: string;
@@ -13,11 +14,17 @@ type Props = {
   onTasksChanged: () => void;
 };
 
+type CalendarBlock = { id: string; title: string; day: string | null; weekday: number | null; startMinute: number; endMinute: number; source: string; externalUid: string | null };
+type CapacityDialogState = { dayKey: string; previousDay: string; dayLabel: string; minutes: number };
+
 const weekdayNames = ['dom.', 'seg.', 'ter.', 'qua.', 'qui.', 'sex.', 'sáb.'];
+const pad = (value: number) => String(value).padStart(2, '0');
+const timeText = (minute: number) => `${pad(Math.floor(minute / 60))}:${pad(minute % 60)}`;
 
 export default function PlannerView({ todayDay, dayStart, refreshKey, onOpenTask, onTasksChanged }: Props) {
   const [offset, setOffset] = useState(0);
   const [days, setDays] = useState<Record<string, Task[]>>({});
+  const [blocks, setBlocks] = useState<CalendarBlock[]>([]);
   const [capacity, setCapacity] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -27,13 +34,20 @@ export default function PlannerView({ todayDay, dayStart, refreshKey, onOpenTask
   const [draggingTaskId, setDraggingTaskId] = useState<string | null>(null);
   const [dragOverDay, setDragOverDay] = useState<string | null>(null);
   const [movingTaskId, setMovingTaskId] = useState<string | null>(null);
+  const [capacityDialog, setCapacityDialog] = useState<CapacityDialogState | null>(null);
   const loadedRangeRef = useRef('');
 
   const visibleDays = useMemo(() => {
     const [year, month, day] = todayDay.split('-').map(Number);
     return Array.from({ length: 5 }, (_, index) => {
       const date = new Date(year, month - 1, day + offset + index);
-      return { key: localDayKey(date), label: `${weekdayNames[date.getDay()]} ${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}` };
+      const previous = new Date(date.getFullYear(), date.getMonth(), date.getDate() - 1);
+      return {
+        key: localDayKey(date),
+        previousKey: localDayKey(previous),
+        weekday: date.getDay(),
+        label: `${weekdayNames[date.getDay()]} ${String(date.getDate()).padStart(2, '0')}/${String(date.getMonth() + 1).padStart(2, '0')}`,
+      };
     });
   }, [todayDay, offset]);
 
@@ -41,16 +55,24 @@ export default function PlannerView({ todayDay, dayStart, refreshKey, onOpenTask
     let active = true;
     const rangeKey = visibleDays.map((day) => day.key).join(',');
     if (loadedRangeRef.current !== rangeKey) setLoading(true);
-    Promise.all(visibleDays.map(async ({ key }) => {
-      const [year, month, day] = key.split('-').map(Number);
-      const previous = localDayKey(new Date(year, month - 1, day - 1));
-      const [tasks, review] = await Promise.all([
-        invoke<Task[]>('list_today_tasks', { day: key, ...localDayBounds(key, dayStart) }),
-        invoke<{ nextDayCapacityMin: number | null } | null>('get_day_review', { day: previous }),
-      ]);
-      return { key, tasks, minutes: review?.nextDayCapacityMin ?? 480 };
-    }))
-      .then((entries) => { if (active) { loadedRangeRef.current = rangeKey; setDays(Object.fromEntries(entries.map(({ key, tasks }) => [key, tasks]))); setCapacity(Object.fromEntries(entries.map(({ key, minutes }) => [key, minutes]))); setError(null); } })
+    Promise.all([
+      invoke<CalendarBlock[]>('list_calendar_blocks'),
+      Promise.all(visibleDays.map(async ({ key, previousKey }) => {
+        const [tasks, review] = await Promise.all([
+          invoke<Task[]>('list_today_tasks', { day: key, ...localDayBounds(key, dayStart) }),
+          invoke<{ nextDayCapacityMin: number | null } | null>('get_day_review', { day: previousKey }),
+        ]);
+        return { key, tasks, minutes: review?.nextDayCapacityMin ?? 480 };
+      })),
+    ])
+      .then(([nextBlocks, entries]) => {
+        if (!active) return;
+        loadedRangeRef.current = rangeKey;
+        setBlocks(nextBlocks);
+        setDays(Object.fromEntries(entries.map(({ key, tasks }) => [key, tasks])));
+        setCapacity(Object.fromEntries(entries.map(({ key, minutes }) => [key, minutes])));
+        setError(null);
+      })
       .catch((cause: unknown) => { if (active) setError(String(cause)); })
       .finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
@@ -72,6 +94,12 @@ export default function PlannerView({ todayDay, dayStart, refreshKey, onOpenTask
     } finally {
       setSaving(false);
     }
+  }
+
+  async function saveCapacity(minutes: number) {
+    if (!capacityDialog) return;
+    await invoke('set_next_day_capacity', { day: capacityDialog.previousDay, capacityMin: minutes });
+    setCapacity((current) => ({ ...current, [capacityDialog.dayKey]: minutes }));
   }
 
   async function moveTaskToDay(event: ReactDragEvent<HTMLElement>, targetKey: string) {
@@ -123,12 +151,18 @@ export default function PlannerView({ todayDay, dayStart, refreshKey, onOpenTask
       </div>
       {error && <p className="error" role="alert">{error}</p>}
       <div className="planner-days">
-        {visibleDays.map(({ key, label }) => {
+        {visibleDays.map(({ key, previousKey, weekday, label }) => {
           const tasks = days[key] ?? [];
-          const estimate = tasks.reduce((sum, task) => sum + (task.timeEstimate ?? 0), 0);
-          const availableMs = (capacity[key] ?? 480) * 60_000;
-          const isOver = availableMs > 0 && estimate > availableMs;
-          const estimatePct = availableMs > 0 ? Math.min(100, Math.round((estimate / availableMs) * 100)) : 0;
+          const dayBlocks = blocks
+            .filter((block) => block.day === key || (block.weekday !== null && block.weekday === weekday))
+            .sort((left, right) => left.startMinute - right.startMinute || left.title.localeCompare(right.title));
+          const tasksMs = tasks.reduce((sum, task) => sum + (task.timeEstimate ?? 0), 0);
+          const blocksMs = dayBlocks.reduce((sum, block) => sum + Math.max(0, block.endMinute - block.startMinute) * 60_000, 0);
+          const plannedMs = tasksMs + blocksMs;
+          const availableMinutes = capacity[key] ?? 480;
+          const availableMs = availableMinutes * 60_000;
+          const isOver = availableMs === 0 ? plannedMs > 0 : plannedMs > availableMs;
+          const plannedPct = availableMs > 0 ? Math.min(100, Math.round((plannedMs / availableMs) * 100)) : plannedMs > 0 ? 100 : 0;
           return (
             <section
               key={key}
@@ -147,43 +181,71 @@ export default function PlannerView({ todayDay, dayStart, refreshKey, onOpenTask
               onDrop={(event) => void moveTaskToDay(event, key)}
             >
               <header className="planner-day-head">
-                <h2>{key === todayDay && <Icon name="wb_sunny" className="planner-today-icon" />}{label}{key === todayDay && <span className="planner-today-badge">Hoje</span>}</h2>
-                <p className="planner-capacity">
-                  <span>Planeado <strong>{formatDuration(estimate)}</strong></span>
+                <div className="planner-day-title-row">
+                  <h2>{key === todayDay && <Icon name="wb_sunny" className="planner-today-icon" />}{label}{key === todayDay && <span className="planner-today-badge">Hoje</span>}</h2>
+                  <button
+                    type="button"
+                    className="planner-day-settings"
+                    onClick={() => setCapacityDialog({ dayKey: key, previousDay: previousKey, dayLabel: label, minutes: availableMinutes })}
+                    aria-label={`Configurar tempo disponível para ${label}`}
+                    title="Configurar tempo disponível"
+                  >
+                    <Icon name="settings" />
+                  </button>
+                </div>
+                <p className="planner-capacity" title={blocksMs > 0 ? `Tarefas ${formatDuration(tasksMs)} · Blocos pessoais ${formatDuration(blocksMs)}` : undefined}>
+                  <span>Planeado <strong>{formatDuration(plannedMs)}</strong></span>
                   <span>Disponível <strong>{formatDuration(availableMs)}</strong></span>
                 </p>
-                <div className="planner-capacity-bar" aria-hidden="true"><span className={isOver ? 'is-over' : ''} style={{ width: `${estimatePct}%` }} /></div>
+                <div className="planner-capacity-bar" aria-hidden="true"><span className={isOver ? 'is-over' : ''} style={{ width: `${plannedPct}%` }} /></div>
               </header>
               <div className="planner-day-body">
-                {loading ? <p className="planner-empty planner-loading" role="status"><span className="dialog-spinner" aria-hidden="true" />A carregar…</p> : tasks.length === 0 ? <p className="planner-empty">Nenhuma tarefa</p> : (
-                  <ul className="planner-tasks">
-                    {tasks.map((task) => (
-                      <li key={task.id}>
-                        <button
-                          type="button"
-                          className={`${task.isDone ? 'is-done' : ''}${draggingTaskId === task.id ? ' is-dragging' : ''}`.trim()}
-                          draggable
-                          title="Arrasta para outro dia · Clica para abrir"
-                          onDragStart={(event) => {
-                            event.dataTransfer.effectAllowed = 'move';
-                            setDraggedTask(event.dataTransfer, { id: task.id, title: task.title, dueWithTime: task.dueWithTime });
-                            setDraggingTaskId(task.id);
-                            setDragOverDay(null);
-                          }}
-                          onDragEnd={() => { setDraggingTaskId(null); setDragOverDay(null); }}
-                          onClick={() => onOpenTask(task)}
-                        >
-                          <span className="planner-task-title">{task.title}</span>
-                          {(task.timeEstimate !== null || task.timeSpent > 0) && (
-                            <span className="planner-task-meta">
-                              {task.timeEstimate !== null && <span>de {formatDuration(task.timeEstimate)}</span>}
-                              {task.timeSpent > 0 && <span>{formatDuration(task.timeSpent)} feitos</span>}
+                {loading ? <p className="planner-empty planner-loading" role="status"><span className="dialog-spinner" aria-hidden="true" />A carregar…</p> : (
+                  <>
+                    {dayBlocks.length > 0 && (
+                      <ul className="planner-blocks" aria-label={`Blocos pessoais de ${label}`}>
+                        {dayBlocks.map((block) => (
+                          <li key={block.id} className="planner-block">
+                            <span className="planner-block-icon"><Icon name="schedule" /></span>
+                            <span className="planner-block-text">
+                              <strong>{block.title}</strong>
+                              <small>{timeText(block.startMinute)}–{timeText(block.endMinute)} · {formatDuration(Math.max(0, block.endMinute - block.startMinute) * 60_000)}{block.weekday !== null ? ' · semanal' : ''}</small>
                             </span>
-                          )}
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                    {tasks.length === 0 ? <p className="planner-empty">{dayBlocks.length > 0 ? 'Sem tarefas' : 'Nenhuma tarefa'}</p> : (
+                      <ul className="planner-tasks">
+                        {tasks.map((task) => (
+                          <li key={task.id}>
+                            <button
+                              type="button"
+                              className={`${task.isDone ? 'is-done' : ''}${draggingTaskId === task.id ? ' is-dragging' : ''}`.trim()}
+                              draggable
+                              title="Arrasta para outro dia · Clica para abrir"
+                              onDragStart={(event) => {
+                                event.dataTransfer.effectAllowed = 'move';
+                                setDraggedTask(event.dataTransfer, { id: task.id, title: task.title, dueWithTime: task.dueWithTime });
+                                setDraggingTaskId(task.id);
+                                setDragOverDay(null);
+                              }}
+                              onDragEnd={() => { setDraggingTaskId(null); setDragOverDay(null); }}
+                              onClick={() => onOpenTask(task)}
+                            >
+                              <span className="planner-task-title">{task.title}</span>
+                              {(task.timeEstimate !== null || task.timeSpent > 0) && (
+                                <span className="planner-task-meta">
+                                  {task.timeEstimate !== null && <span>de {formatDuration(task.timeEstimate)}</span>}
+                                  {task.timeSpent > 0 && <span>{formatDuration(task.timeSpent)} feitos</span>}
+                                </span>
+                              )}
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </>
                 )}
                 {addingDay === key ? (
                   <form className="planner-add-form" onSubmit={addTask}>
@@ -196,6 +258,14 @@ export default function PlannerView({ todayDay, dayStart, refreshKey, onOpenTask
           );
         })}
       </div>
+      {capacityDialog && (
+        <PlannerCapacityDialog
+          dayLabel={capacityDialog.dayLabel}
+          initialMinutes={capacityDialog.minutes}
+          onClose={() => setCapacityDialog(null)}
+          onSave={saveCapacity}
+        />
+      )}
     </section>
   );
 }

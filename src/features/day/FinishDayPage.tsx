@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import Icon from '../../components/Icon';
 import { formatDuration, localDayBounds, localDayKey } from '../../lib/date';
@@ -32,7 +32,7 @@ function dayLabel(value: string): string {
   return new Date(year, month - 1, day).toLocaleDateString('pt-PT', { weekday: 'long', day: 'numeric', month: 'long' });
 }
 
-export default function FinishDayDialog({ day, dayStart, onClose, onSaved }: Props) {
+export default function FinishDayPage({ day, dayStart, onClose, onSaved }: Props) {
   const [selectedDay, setSelectedDay] = useState(day);
   const [step, setStep] = useState(0);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -46,12 +46,12 @@ export default function FinishDayDialog({ day, dayStart, onClose, onSaved }: Pro
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const dialogRef = useRef<HTMLFormElement>(null);
+  const pageRef = useRef<HTMLElement>(null);
   const nextDay = useMemo(() => { const [y, m, d] = selectedDay.split('-').map(Number); return localDayKey(new Date(y, m - 1, d + 1)); }, [selectedDay]);
 
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    requestAnimationFrame(() => dialogRef.current?.querySelector<HTMLButtonElement>('.finish-day-close')?.focus());
+    requestAnimationFrame(() => pageRef.current?.querySelector<HTMLButtonElement>('.project-page-back')?.focus());
     return () => { if (previous?.isConnected) previous.focus(); };
   }, []);
 
@@ -114,18 +114,6 @@ export default function FinishDayDialog({ day, dayStart, onClose, onSaved }: Pro
     }
   }
 
-  function handleDialogKeyDown(event: ReactKeyboardEvent<HTMLFormElement>) {
-    if (event.key === 'Escape' && !busy) { event.preventDefault(); onClose(); return; }
-    if (event.key !== 'Tab') return;
-    const controls = Array.from(event.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex]:not([tabindex="-1"])'))
-      .filter((element) => element.offsetParent !== null);
-    if (controls.length === 0) return;
-    const first = controls[0];
-    const last = controls[controls.length - 1];
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-  }
-
   function changeCapacity(value: string) {
     const minutes = Number(value);
     setCapacity(Number.isFinite(minutes) ? Math.max(0, Math.min(1440, Math.round(minutes))) : 0);
@@ -136,17 +124,19 @@ export default function FinishDayDialog({ day, dayStart, onClose, onSaved }: Pro
   const total = worklog.reduce((sum, item) => sum + item.ms, 0);
 
   return (
-    <div className="dialog-backdrop" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
-      <form ref={dialogRef} className="finish-day-dialog" role="dialog" aria-modal="true" aria-labelledby="finish-day-title" aria-describedby="finish-day-description" onSubmit={(event) => void save(event)} onKeyDown={handleDialogKeyDown}>
-        <header className="finish-day-header">
-          <span className="finish-day-header-icon"><Icon name="nights_stay" /></span>
-          <div>
-            <h2 id="finish-day-title">Encerrar o dia</h2>
-            <p id="finish-day-description">Revê o que fizeste, avalia o dia e prepara o próximo.</p>
-          </div>
-          <button type="button" className="finish-day-close" onClick={onClose} disabled={busy} aria-label="Fechar" title="Fechar"><Icon name="close" /></button>
-        </header>
-
+    <section ref={pageRef} className="finish-day-page" aria-labelledby="finish-day-title" aria-describedby="finish-day-description">
+      <div className="project-page-topbar">
+        <button type="button" className="project-page-back" disabled={busy} onClick={onClose}><Icon name="arrow_back" />Voltar a Hoje</button>
+      </div>
+      <header className="project-page-header">
+        <span className="project-page-header-icon"><Icon name="nights_stay" /></span>
+        <div>
+          <span className="project-panel-eyebrow">Hoje</span>
+          <h2 id="finish-day-title">Encerrar o dia</h2>
+          <p id="finish-day-description">Revê o que fizeste, avalia o dia e prepara o próximo.</p>
+        </div>
+      </header>
+      <form className="finish-day-page-card" onSubmit={(event) => void save(event)}>
         <div className="finish-day-date-row">
           <label htmlFor="finish-day-date"><Icon name="event" />Dia a rever</label>
           <input id="finish-day-date" type="date" value={selectedDay} max={day} disabled={busy || loading} onChange={(event) => { if (event.target.value) { setSelectedDay(event.target.value); setNextTask(''); setError(null); } }} />
@@ -278,6 +268,6 @@ export default function FinishDayDialog({ day, dayStart, onClose, onSaved }: Pro
           )}
         </footer>
       </form>
-    </div>
+    </section>
   );
 }

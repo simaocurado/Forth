@@ -17,14 +17,16 @@ type Props = {
   onSetDone: (id: string, done: boolean) => Promise<boolean>;
   onSetDueDay: (id: string, day: string | null) => Promise<void>;
   onSetDueWithTime: (id: string, timestamp: number | null) => Promise<void>;
+  onSetTimeEstimate: (id: string, timeEstimate: number | null) => Promise<void>;
   onSaveNotes: (id: string, notes: string) => Promise<boolean>;
   onRequestTags: (task: Task) => void;
   onRequestRepeat: (task: Task) => void;
 };
 
-export default function TaskDetailPanel({ task, subtasks, todayDay, busy, onClose, onCreateSubtask, onSetDone, onSetDueDay, onSetDueWithTime, onSaveNotes, onRequestTags, onRequestRepeat }: Props) {
+export default function TaskDetailPanel({ task, subtasks, todayDay, busy, onClose, onCreateSubtask, onSetDone, onSetDueDay, onSetDueWithTime, onSetTimeEstimate, onSaveNotes, onRequestTags, onRequestRepeat }: Props) {
   const [subtaskDraft, setSubtaskDraft] = useState('');
   const [notesDraft, setNotesDraft] = useState(task.notes);
+  const [estimateDraft, setEstimateDraft] = useState(task.timeEstimate !== null ? String(Math.round(task.timeEstimate / 60_000)) : '');
   const [deadline, setDeadline] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<AttachmentInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -33,6 +35,9 @@ export default function TaskDetailPanel({ task, subtasks, todayDay, busy, onClos
   const fileInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => { setNotesDraft(task.notes); }, [task.id, task.notes]);
+  useEffect(() => {
+    setEstimateDraft(task.timeEstimate !== null ? String(Math.round(task.timeEstimate / 60_000)) : '');
+  }, [task.id, task.timeEstimate]);
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
       if (event.key === 'Escape') onClose();
@@ -53,6 +58,26 @@ export default function TaskDetailPanel({ task, subtasks, todayDay, busy, onClos
     event.preventDefault();
     if (!subtaskDraft.trim()) return;
     if (await onCreateSubtask(task.id, subtaskDraft.trim())) setSubtaskDraft('');
+  }
+
+  async function saveEstimate(event: FormEvent) {
+    event.preventDefault();
+    if (inactive) return;
+    const raw = estimateDraft.trim();
+    const minutes = raw === '' ? null : Number(raw);
+    if (minutes !== null && (!Number.isFinite(minutes) || minutes < 0)) {
+      setError('Indica uma estimativa válida em minutos.');
+      return;
+    }
+    setWorking(true);
+    setError(null);
+    try {
+      await onSetTimeEstimate(task.id, minutes === null ? null : Math.round(minutes * 60_000));
+    } catch (cause) {
+      setError(String(cause));
+    } finally {
+      setWorking(false);
+    }
   }
 
   async function updateDeadline(day: string | null) {
@@ -97,6 +122,8 @@ export default function TaskDetailPanel({ task, subtasks, todayDay, busy, onClos
   }
 
   const inactive = busy || working;
+  const savedEstimateMinutes = task.timeEstimate !== null ? String(Math.round(task.timeEstimate / 60_000)) : '';
+  const estimateDirty = estimateDraft.trim() !== savedEstimateMinutes;
   return <aside className="task-detail-panel" aria-label={`Detalhes de ${task.title}`}>
     <header className="task-detail-header"><div className="task-detail-heading"><span>DETALHES DA TAREFA</span><h2 title={task.title}>{task.title}</h2><small>{task.isDone ? 'Concluída' : task.dueDay === todayDay ? 'Planeada para hoje' : 'Por concluir'}</small></div><button type="button" onClick={onClose} aria-label="Fechar detalhes" title="Fechar detalhes"><Icon name="close" /></button></header>
     <div className="task-detail-scroll">
@@ -107,7 +134,7 @@ export default function TaskDetailPanel({ task, subtasks, todayDay, busy, onClos
       </details>
       <button type="button" className="task-detail-action-row" disabled={inactive} onClick={() => setCalendarMode("schedule")}><Icon name="event" /><span>Agendar tarefa<small>{task.dueDay ?? (task.dueWithTime === null ? "Sem data" : new Date(task.dueWithTime).toLocaleDateString("pt-PT"))}</small></span><Icon name="chevron_right" /></button>
       <button type="button" className="task-detail-action-row" disabled={inactive} onClick={() => setCalendarMode("deadline")}><Icon name="flag" /><span>Definir prazo<small>{deadline ?? "Sem prazo"}</small></span><Icon name="chevron_right" /></button>
-      <section className="task-detail-section"><h2><Icon name="timer" />Tempo</h2><div className="task-detail-time"><div><span>Registado</span><strong>{formatDuration(task.timeSpent)}</strong></div><div><span>Estimativa</span><strong>{task.timeEstimate === null ? 'Não definida' : formatDuration(task.timeEstimate)}</strong></div></div><p className="task-detail-hint">O tempo registado pertence a esta tarefa. Usa Play na lista para iniciar ou parar a contagem.</p></section>
+      <section className="task-detail-section"><h2><Icon name="timer" />Tempo</h2><div className="task-detail-time"><div><span>Registado</span><strong>{formatDuration(task.timeSpent)}</strong></div><div><span>Estimativa</span><strong>{task.timeEstimate === null ? 'Não definida' : formatDuration(task.timeEstimate)}</strong></div></div><form className="task-detail-estimate-form" onSubmit={(event) => void saveEstimate(event)}><label htmlFor="task-detail-estimate">Estimativa (min)</label><div className="task-detail-estimate-row"><input id="task-detail-estimate" type="number" min="0" step="5" value={estimateDraft} disabled={inactive} placeholder="Sem estimativa" onChange={(event) => setEstimateDraft(event.target.value)} /><button type="submit" disabled={inactive || !estimateDirty}>Guardar</button></div></form><p className="task-detail-hint">O tempo registado pertence a esta tarefa. Usa Play na lista para iniciar ou parar a contagem.</p></section>
       <details className="task-detail-section" open><summary><Icon name="notes" />Notas<Icon name="expand_more" /></summary><textarea rows={5} value={notesDraft} disabled={inactive} placeholder="Escreve aqui o contexto da tarefa…" onChange={(event) => setNotesDraft(event.target.value)} /><button type="button" className="task-detail-save" disabled={inactive || notesDraft === task.notes} onClick={() => void onSaveNotes(task.id, notesDraft)}>Guardar notas</button></details>
       <section className="task-detail-section"><h2><Icon name="attach_file" />Anexos <span>{attachments.length}</span></h2>{attachments.map((item) => <div className="task-detail-attachment" key={item.id}><button type="button" onClick={() => void downloadAttachment(item)} title="Guardar ficheiro">{item.name}<small>{(item.size / 1024).toFixed(1)} KB</small></button><button type="button" disabled={inactive} onClick={() => void removeAttachment(item)} aria-label={`Remover ${item.name}`}><Icon name="close" /></button></div>)}<label className="task-detail-upload"><Icon name="add" />Juntar ficheiro<input ref={fileInput} type="file" multiple disabled={inactive} onChange={(event) => void addFiles(event.target.files)} /></label><p className="task-detail-hint">Até 5 MB por ficheiro. Os anexos entram no backup Forth.</p></section>
       <section className="task-detail-section"><h2><Icon name="label" />Etiquetas</h2><div className="task-detail-tags">{task.tags.map((tag) => <span key={tag.id}>{tag.title}</span>)}</div><button type="button" onClick={() => onRequestTags(task)}>Gerir etiquetas</button></section>

@@ -24,10 +24,9 @@ type Params = {
   setError: (error: string | null) => void;
   setTimer: Dispatch<SetStateAction<Timer | null>>;
   setDetailTaskId: Dispatch<SetStateAction<string | null>>;
-  setProjectPanel: Dispatch<SetStateAction<'settings' | 'history' | 'metrics' | null>>;
+  setProjectPanel: Dispatch<SetStateAction<'settings' | 'history' | 'metrics' | 'archived' | null>>;
   setDataVersion: Dispatch<SetStateAction<number>>;
   setLineMenu: (value: null) => void;
-  setVisibilityMenuOpen: Dispatch<SetStateAction<boolean>>;
   refreshTasks: (projectId: string) => Promise<void>;
   projects: Project[];
   setProjects: Dispatch<SetStateAction<Project[]>>;
@@ -44,7 +43,6 @@ export function useProjects({
   setProjectPanel,
   setDataVersion,
   setLineMenu,
-  setVisibilityMenuOpen,
   refreshTasks,
   projects,
   setProjects,
@@ -195,7 +193,6 @@ export function useProjects({
         hidden: !project.isHiddenFromMenu,
       });
       setProjects((current) => current.map((item) => item.id === updated.id ? updated : item));
-      setVisibilityMenuOpen(false);
     } catch (cause) {
       setError(String(cause));
     } finally {

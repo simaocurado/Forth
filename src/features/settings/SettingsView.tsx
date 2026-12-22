@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import Icon from '../../components/Icon';
 import { Dialog, DialogHeader } from '../../components/Dialog';
-import { APP_AUTHOR, APP_NAME, APP_VERSION } from '../../lib/appInfo';
+import { APP_AUTHOR, APP_NAME, APP_VERSION, APP_WEBSITE } from '../../lib/appInfo';
 import { ACCENT_PRESETS, accentPreset, type AccentId } from './accent';
+import { SIDEBAR_SECTIONS, type SidebarSection, type SidebarVisibility } from './sidebarVisibility';
 
 export type ThemePreference = 'system' | 'dark' | 'light';
 
@@ -13,6 +14,9 @@ type Props = {
   onAccentChange: (accent: AccentId) => void;
   completionSoundEnabled: boolean;
   onCompletionSoundChange: (enabled: boolean) => void;
+  sidebarVisibility: SidebarVisibility;
+  onSidebarVisibilityChange: (section: SidebarSection, visible: boolean) => void;
+  onResetSidebarVisibility: () => void;
   onExportBackup: () => void;
   onOpenBackups: () => void;
   onOpenTagsManager: () => void;
@@ -47,7 +51,7 @@ const CHANGELOG = [
   'Novo rodapé com versão, change log, verificação de atualizações e logs.',
 ];
 
-export default function SettingsView({ theme, onThemeChange, accent, onAccentChange, completionSoundEnabled, onCompletionSoundChange, onExportBackup, onOpenBackups, onOpenTagsManager, onOpenArchivedProjects, onToggleTags, tagsButtonRef, tagsMenuOpen, tagCount, backupStatus }: Props) {
+export default function SettingsView({ theme, onThemeChange, accent, onAccentChange, completionSoundEnabled, onCompletionSoundChange, sidebarVisibility, onSidebarVisibilityChange, onResetSidebarVisibility, onExportBackup, onOpenBackups, onOpenTagsManager, onOpenArchivedProjects, onToggleTags, tagsButtonRef, tagsMenuOpen, tagCount, backupStatus }: Props) {
   const [query, setQuery] = useState('');
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
   const [infoDialog, setInfoDialog] = useState<'changelog' | 'logs' | null>(null);
@@ -55,7 +59,7 @@ export default function SettingsView({ theme, onThemeChange, accent, onAccentCha
   const updateTimer = useRef<number | null>(null);
   const search = query.trim().toLocaleLowerCase('pt-PT');
   const matches = (terms: string) => !search || terms.includes(search);
-  const matchesAppearance = matches('aspeto modo escuro sistema luz tema cor app acento cor da aplicação');
+  const matchesAppearance = matches('aspeto modo escuro sistema luz tema cor app acento cor da aplicação barra lateral navegação navegacao secções secoes vistas projetos planeador horário horario notas pomodoro ativar mostrar esconder');
   const matchesData = matches('dados locais exportar backup backups');
   const matchesTags = matches('etiquetas tags criar gerir organizar tarefas');
   const matchesTaskFeedback = matches('tarefas conclusão som plim');
@@ -70,6 +74,7 @@ export default function SettingsView({ theme, onThemeChange, accent, onAccentCha
   const headingIcon = search ? 'search' : activeMeta.icon;
   const headingTitle = search ? `Resultados para “${query.trim()}”` : activeMeta.label;
   const headingDescription = search ? 'A mostrar definições correspondentes em todas as secções.' : activeMeta.description;
+  const allSidebarSectionsVisible = SIDEBAR_SECTIONS.every((section) => sidebarVisibility[section.id]);
 
   useEffect(() => () => {
     if (updateTimer.current !== null) window.clearTimeout(updateTimer.current);
@@ -117,6 +122,7 @@ export default function SettingsView({ theme, onThemeChange, accent, onAccentCha
               </div>
             </div>
             {showAppearance && (
+              <>
               <section className="settings-card">
                 <div className="settings-card-head">
                   <span className="settings-card-icon"><Icon name="palette" /></span>
@@ -158,6 +164,37 @@ export default function SettingsView({ theme, onThemeChange, accent, onAccentCha
                   </div>
                 </div>
               </section>
+              <section className="settings-card settings-navigation-card">
+                <div className="settings-card-head">
+                  <span className="settings-card-icon"><Icon name="view_sidebar" /></span>
+                  <div><h3>Barra lateral</h3><p>Escolhe que secções aparecem na navegação. Hoje e Configurações ficam sempre visíveis.</p></div>
+                  <button type="button" className="settings-card-action" disabled={allSidebarSectionsVisible} onClick={onResetSidebarVisibility}>
+                    <Icon name="restart_alt" />Mostrar todas
+                  </button>
+                </div>
+                <div className="settings-nav-grid" role="group" aria-label="Secções visíveis na barra lateral">
+                  {SIDEBAR_SECTIONS.map((section) => {
+                    const visible = sidebarVisibility[section.id];
+                    return (
+                      <label key={section.id} className="settings-nav-option">
+                        <span className="settings-nav-option-icon"><Icon name={section.icon} /></span>
+                        <span className="settings-nav-option-text">
+                          <strong>{section.label}</strong>
+                          <small>{section.description}</small>
+                        </span>
+                        <input
+                          type="checkbox"
+                          role="switch"
+                          checked={visible}
+                          onChange={(event) => onSidebarVisibilityChange(section.id, event.target.checked)}
+                          aria-label={`${visible ? 'Ocultar' : 'Mostrar'} ${section.label} na barra lateral`}
+                        />
+                      </label>
+                    );
+                  })}
+                </div>
+              </section>
+              </>
             )}
             {showTags && (
               <section className="settings-card settings-tags">
@@ -237,6 +274,10 @@ export default function SettingsView({ theme, onThemeChange, accent, onAccentCha
           </button>
           <span className="settings-footer-sep" aria-hidden="true">·</span>
           <button type="button" onClick={() => setInfoDialog('logs')}>Logs</button>
+          <span className="settings-footer-sep" aria-hidden="true">·</span>
+          <a className="settings-footer-link" href={APP_WEBSITE} target="_blank" rel="noreferrer" title="Abrir o site da app">
+            <Icon name="open_in_new" />Sugestões
+          </a>
           <span className="settings-footer-sep" aria-hidden="true">·</span>
           <span className="settings-footer-credit">Feito por {APP_AUTHOR}</span>
         </div>

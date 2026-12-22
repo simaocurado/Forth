@@ -169,6 +169,44 @@ impl TaskStore {
         Ok(review)
     }
 
+    pub fn set_next_day_capacity(&self, day: &str, capacity_min: i64) -> Result<DayReview, String> {
+        valid_day(day)?;
+        if !(0..=1440).contains(&capacity_min) {
+            return Err("Disponibilidade inválida.".into());
+        }
+        let review = match self.get_day_review(day)? {
+            Some(mut existing) => {
+                existing.next_day_capacity_min = Some(capacity_min);
+                existing
+            }
+            None => DayReview {
+                day: day.into(),
+                impact: None,
+                energy: None,
+                reflection: String::new(),
+                next_day_capacity_min: Some(capacity_min),
+                finished_at: now_ms()?,
+            },
+        };
+        let connection = self.connect().map_err(|error| error.to_string())?;
+        connection
+            .execute(
+                "INSERT INTO day_reviews (day, impact, energy, reflection, next_day_capacity_min, finished_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                 ON CONFLICT(day) DO UPDATE SET next_day_capacity_min = excluded.next_day_capacity_min",
+                params![
+                    review.day,
+                    review.impact,
+                    review.energy,
+                    review.reflection,
+                    review.next_day_capacity_min,
+                    review.finished_at
+                ],
+            )
+            .map_err(|error| error.to_string())?;
+        Ok(review)
+    }
+
     pub fn finish_day(
         &self,
         day: &str,
@@ -274,6 +312,49 @@ impl TaskStore {
             .collect())
     }
 
+    pub fn list_archived_tasks_for_project(
+        &self,
+        project_id: &str,
+    ) -> Result<Vec<ArchivedTask>, String> {
+        let connection = self.connect().map_err(|error| error.to_string())?;
+        let exists: bool = connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE id = ?1)",
+                [project_id],
+                |row| row.get(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if !exists {
+            return Err("Projeto não encontrado.".to_owned());
+        }
+        let mut statement = connection
+            .prepare(
+                "SELECT id, title, created, is_done, done_on, project_id, parent_id, is_backlog,
+                        due_day, due_with_time, notes, time_spent, time_estimate, archived_day
+                 FROM tasks
+                 WHERE project_id = ?1 AND archived_day IS NOT NULL AND deleted_at IS NULL
+                 ORDER BY archived_day DESC, (parent_id IS NOT NULL), order_key DESC",
+            )
+            .map_err(|error| error.to_string())?;
+        let rows = statement
+            .query_map([project_id], |row| {
+                let task = task_from_row(row)?;
+                let archived_day: String = row.get(13)?;
+                Ok((task, archived_day))
+            })
+            .map_err(|error| error.to_string())?;
+        let entries = rows
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|error| error.to_string())?;
+        let mut tasks: Vec<Task> = entries.iter().map(|(task, _)| task.clone()).collect();
+        attach_tags(&connection, &mut tasks).map_err(|error| error.to_string())?;
+        Ok(tasks
+            .into_iter()
+            .zip(entries)
+            .map(|(task, (_, archived_day))| ArchivedTask { task, archived_day })
+            .collect())
+    }
+
     pub fn restore_archived_task(&self, id: &str) -> Result<Task, String> {
         let mut connection = self.connect().map_err(|error| error.to_string())?;
         let transaction = connection
@@ -367,6 +448,85 @@ mod tests {
         let backup = read_backup_document(&store.connect().unwrap()).unwrap();
         assert_eq!(backup.habits.len(), 1);
         assert_eq!(backup.habit_entries.len(), 1);
+        drop(store);
+        cleanup(&path);
+    }
+    #[test]
+    fn planner_capacity_updates_without_overwriting_day_review() {
+        let path = test_path();
+        let store = TaskStore::new(path.clone()).unwrap();
+        let review = store
+            .save_day_review("2026-12-18", Some(4), Some(3), "Bom dia", Some(480))
+            .unwrap();
+        let updated = store.set_next_day_capacity("2026-12-18", 360).unwrap();
+        assert_eq!(updated.next_day_capacity_min, Some(360));
+        assert_eq!(updated.impact, Some(4));
+        assert_eq!(updated.energy, Some(3));
+        assert_eq!(updated.reflection, "Bom dia");
+        assert_eq!(updated.finished_at, review.finished_at);
+        let fresh = store.set_next_day_capacity("2026-12-19", 300).unwrap();
+        assert_eq!(fresh.next_day_capacity_min, Some(300));
+        assert_eq!(fresh.impact, None);
+        assert_eq!(fresh.reflection, "");
+        assert!(store.set_next_day_capacity("2026-12-18", -1).is_err());
+        assert!(store.set_next_day_capacity("2026-12-18", 1441).is_err());
+        assert_eq!(
+            store
+                .get_day_review("2026-12-18")
+                .unwrap()
+                .unwrap()
+                .next_day_capacity_min,
+            Some(360)
+        );
+        drop(store);
+        cleanup(&path);
+    }
+    #[test]
+    fn archived_tasks_can_be_listed_per_project() {
+        let path = test_path();
+        let store = TaskStore::new(path.clone()).unwrap();
+        let first = store.create_project("Casa").unwrap();
+        let second = store.create_project("Trabalho").unwrap();
+        let done = store
+            .create_in_project("Arquivada casa", &first.id)
+            .unwrap();
+        let open = store.create_in_project("Aberta casa", &first.id).unwrap();
+        let other = store
+            .create_in_project("Arquivada trabalho", &second.id)
+            .unwrap();
+        store.set_done(&done.id, true).unwrap();
+        store.set_done(&other.id, true).unwrap();
+        store
+            .archive_completed_tasks(&[done.id.clone(), other.id.clone()], "2026-12-21")
+            .unwrap();
+        let listed = store.list_archived_tasks_for_project(&first.id).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].task.id, done.id);
+        assert_eq!(listed[0].archived_day, "2026-12-21");
+        assert!(listed[0].task.tags.is_empty());
+        assert!(store.list_archived_tasks_for_project("missing").is_err());
+        store.restore_archived_task(&done.id).unwrap();
+        assert!(store
+            .list_archived_tasks_for_project(&first.id)
+            .unwrap()
+            .is_empty());
+        assert!(store
+            .list_for_project(&first.id)
+            .unwrap()
+            .iter()
+            .any(|task| task.id == done.id));
+        assert!(store
+            .list_for_project(&first.id)
+            .unwrap()
+            .iter()
+            .any(|task| task.id == open.id));
+        assert_eq!(
+            store
+                .list_archived_tasks_for_project(&second.id)
+                .unwrap()
+                .len(),
+            1
+        );
         drop(store);
         cleanup(&path);
     }

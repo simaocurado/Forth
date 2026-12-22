@@ -36,14 +36,17 @@ export function useAppMenus(setError: (error: string | null) => void) {
       if (visibilityMenu.current?.contains(target) || visibilityTrigger.current?.contains(target)) return;
       setVisibilityMenuOpen(false);
     };
-    const closeOnMove = () => setVisibilityMenuOpen(false);
+    const closeOnKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setVisibilityMenuOpen(false);
+        visibilityTrigger.current?.focus({ preventScroll: true });
+      }
+    };
     document.addEventListener('pointerdown', closeVisibility, true);
-    window.addEventListener('resize', closeOnMove);
-    window.addEventListener('scroll', closeOnMove, true);
+    document.addEventListener('keydown', closeOnKey);
     return () => {
       document.removeEventListener('pointerdown', closeVisibility, true);
-      window.removeEventListener('resize', closeOnMove);
-      window.removeEventListener('scroll', closeOnMove, true);
+      document.removeEventListener('keydown', closeOnKey);
     };
   }, [visibilityMenuOpen]);
 

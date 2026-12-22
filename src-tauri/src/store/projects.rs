@@ -1321,4 +1321,47 @@ mod tests {
         drop(reopened);
         cleanup(&path);
     }
+    #[test]
+    fn archiving_project_hides_it_and_reopening_restores_tasks() {
+        let path = test_path();
+        let store = TaskStore::new(path.clone()).unwrap();
+        let project = store.create_project("Arquivo").unwrap();
+        let task = store
+            .create_in_project("Tarefa guardada", &project.id)
+            .unwrap();
+        store.set_due_day(&task.id, Some("2026-12-11")).unwrap();
+        store.set_active_project_id(&project.id).unwrap();
+        let archived = store.set_project_status(&project.id, true, true).unwrap();
+        assert!(archived.is_completed && archived.is_archived);
+        assert!(!store
+            .list_projects()
+            .unwrap()
+            .iter()
+            .any(|item| item.id == project.id));
+        assert!(store
+            .list_archived_projects()
+            .unwrap()
+            .iter()
+            .any(|item| item.id == project.id));
+        assert_eq!(store.active_project_id().unwrap(), INBOX_PROJECT_ID);
+        assert!(store.list_for_today("2026-12-11", 0, 1).unwrap().is_empty());
+        let reopened = store.set_project_status(&project.id, false, false).unwrap();
+        assert!(!reopened.is_completed && !reopened.is_archived);
+        assert!(store
+            .list_projects()
+            .unwrap()
+            .iter()
+            .any(|item| item.id == project.id));
+        assert!(store
+            .list_for_today("2026-12-11", 0, 1)
+            .unwrap()
+            .iter()
+            .any(|item| item.id == task.id));
+        assert_eq!(store.list_for_project(&project.id).unwrap()[0].id, task.id);
+        assert!(store
+            .set_project_status(INBOX_PROJECT_ID, true, true)
+            .is_err());
+        drop(store);
+        cleanup(&path);
+    }
 }

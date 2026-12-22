@@ -3,7 +3,9 @@ import { invoke } from '@tauri-apps/api/core';
 import ProjectHistoryView from './ProjectHistoryView';
 import Icon from '../../components/Icon';
 import ColorField from '../../components/ColorField';
+import { formatDuration } from '../../lib/date';
 import type { Project } from '../../types/project';
+import type { ArchivedTask } from '../../types/task';
 
 const DEFAULT_PROJECT_COLOR = '#54a377';
 
@@ -38,18 +40,25 @@ const projectIcons = [
 
 type Details = { id: string; isCompleted: boolean; isArchived: boolean; completedAt: number | null; icon: string | null; color: string | null; notes: string; taskCount: number; doneCount: number; timeSpent: number };
 type History = { day: string; ms: number; taskCount: number };
-export type ProjectPageMode = 'settings' | 'history' | 'metrics';
+export type ProjectPageMode = 'settings' | 'history' | 'metrics' | 'archived';
 type Props = { project: Project | null; initialMode: ProjectPageMode; onClose: () => void; onChanged: (archivedProjectId?: string) => Promise<void> };
 
 const pageMeta: Record<ProjectPageMode, { label: string; icon: string; subtitle: string }> = {
   settings: { label: 'Configurações', icon: 'settings', subtitle: 'Aparência, notas e estado do projeto' },
   history: { label: 'Histórico', icon: 'history', subtitle: 'Tempo registado por mês e semana' },
   metrics: { label: 'Métricas', icon: 'insights', subtitle: 'Resumo anual e mapa de atividade' },
+  archived: { label: 'Arquivadas', icon: 'inventory_2', subtitle: 'Tarefas concluídas e arquivadas neste projeto' },
 };
 
 function normalizeProjectColor(value: string | null | undefined): string {
   const color = value?.trim().toLowerCase();
   return color && /^#[0-9a-f]{6}$/.test(color) ? color : DEFAULT_PROJECT_COLOR;
+}
+
+function archivedDayLabel(day: string): string {
+  const [year, month, date] = day.split('-').map(Number);
+  const label = new Date(year, month - 1, date).toLocaleDateString('pt-PT', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  return label.charAt(0).toUpperCase() + label.slice(1);
 }
 
 export default function ProjectPanel({ project, initialMode, onClose, onChanged }: Props) {
@@ -63,6 +72,11 @@ export default function ProjectPanel({ project, initialMode, onClose, onChanged 
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [archivedTasks, setArchivedTasks] = useState<ArchivedTask[]>([]);
+  const [archivedLoading, setArchivedLoading] = useState(false);
+  const [archivedError, setArchivedError] = useState<string | null>(null);
+  const [restoringTaskId, setRestoringTaskId] = useState<string | null>(null);
+  const [confirmStatus, setConfirmStatus] = useState<{ isCompleted: boolean; isArchived: boolean; title: string; message: string } | null>(null);
   const pageRef = useRef<HTMLElement>(null);
   const selectedIcon = icon.trim() || 'list_alt';
   const customIcon = !projectIcons.some((choice) => choice.name === selectedIcon);
@@ -79,6 +93,23 @@ export default function ProjectPanel({ project, initialMode, onClose, onChanged 
   useEffect(() => {
     setMode(initialMode);
   }, [initialMode]);
+
+  useEffect(() => {
+    setConfirmStatus(null);
+    setArchivedError(null);
+  }, [project?.id]);
+
+  useEffect(() => {
+    if (!project || mode !== 'archived') return;
+    let active = true;
+    setArchivedLoading(true);
+    setArchivedError(null);
+    invoke<ArchivedTask[]>('list_archived_tasks_for_project', { projectId: project.id })
+      .then((items) => { if (active) setArchivedTasks(items); })
+      .catch((cause) => { if (active) setArchivedError(String(cause)); })
+      .finally(() => { if (active) setArchivedLoading(false); });
+    return () => { active = false; };
+  }, [project?.id, mode]);
 
   useEffect(() => {
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -127,8 +158,6 @@ export default function ProjectPanel({ project, initialMode, onClose, onChanged 
 
   async function changeStatus(isCompleted: boolean, isArchived: boolean, id = project?.id) {
     if (!id || busy) return;
-    if (isCompleted && !details?.isCompleted && details && details.taskCount > details.doneCount && !window.confirm(`Há ${details.taskCount - details.doneCount} tarefas por concluir. Marcar o projeto como concluído?`)) return;
-    if (isArchived && !window.confirm('Arquivar este projeto? As tarefas ficam guardadas e poderá reabri-lo.')) return;
     setBusy(true);
     setError(null);
     try {
@@ -138,6 +167,52 @@ export default function ProjectPanel({ project, initialMode, onClose, onChanged 
       if (isArchived) onClose();
     } catch (cause) { setError(String(cause)); } finally { setBusy(false); }
   }
+
+  function requestStatus(isCompleted: boolean, isArchived: boolean) {
+    if (!project || busy) return;
+    if (isCompleted && !details?.isCompleted && details && details.taskCount > details.doneCount) {
+      setConfirmStatus({
+        isCompleted: true,
+        isArchived: false,
+        title: 'Concluir projeto?',
+        message: `Há ${details.taskCount - details.doneCount} tarefas por concluir. Marcar o projeto como concluído?`,
+      });
+      return;
+    }
+    if (isArchived) {
+      setConfirmStatus({
+        isCompleted: details?.isCompleted ?? false,
+        isArchived: true,
+        title: 'Arquivar projeto?',
+        message: 'O projeto sai da barra lateral e as tarefas ficam guardadas. Podes reabri-lo em Configurações → Projetos → Ver projetos arquivados.',
+      });
+      return;
+    }
+    void changeStatus(isCompleted, isArchived);
+  }
+
+  async function restoreTask(task: ArchivedTask) {
+    if (!project || restoringTaskId) return;
+    const taskId = task.task.id;
+    setRestoringTaskId(taskId);
+    setArchivedError(null);
+    try {
+      await invoke('restore_archived_task', { id: taskId });
+      setArchivedTasks(await invoke<ArchivedTask[]>('list_archived_tasks_for_project', { projectId: project.id }));
+      await onChanged();
+    } catch (cause) {
+      setArchivedError(String(cause));
+    } finally {
+      setRestoringTaskId(null);
+    }
+  }
+
+  const archivedGroups = archivedTasks.reduce<[string, ArchivedTask[]][]>((groups, item) => {
+    const last = groups[groups.length - 1];
+    if (last && last[0] === item.archivedDay) last[1].push(item);
+    else groups.push([item.archivedDay, [item]]);
+    return groups;
+  }, []);
 
   return (
     <section ref={pageRef} className="project-panel project-page" aria-labelledby="project-panel-title">
@@ -159,7 +234,7 @@ export default function ProjectPanel({ project, initialMode, onClose, onChanged 
       </header>
 
       <nav className="project-panel-tabs" aria-label="Páginas do projeto">
-        {(['settings', 'history', 'metrics'] as const).map((page) => (
+        {(['settings', 'history', 'metrics', 'archived'] as const).map((page) => (
           <button key={page} type="button" className={mode === page ? 'active' : ''} aria-current={mode === page ? 'page' : undefined} onClick={() => setMode(page)}>
             <Icon name={pageMeta[page].icon} />{pageMeta[page].label}
           </button>
@@ -243,13 +318,83 @@ export default function ProjectPanel({ project, initialMode, onClose, onChanged 
               {details.isCompleted && <p className="project-status-note">Projeto concluído{details.completedAt ? ` em ${new Date(details.completedAt).toLocaleDateString('pt-PT')}` : ''}.</p>}
               <div className="project-status-actions">
                 {details.isCompleted ? (
-                  <button type="button" className="project-action" disabled={busy} onClick={() => void changeStatus(false, false)}><Icon name="restart_alt" />Reabrir projeto</button>
+                  <button type="button" className="project-action" disabled={busy} onClick={() => requestStatus(false, false)}><Icon name="restart_alt" />Reabrir projeto</button>
                 ) : (
-                  <button type="button" className="project-action" disabled={busy} onClick={() => void changeStatus(true, false)}><Icon name="task_alt" />Marcar como concluído</button>
+                  <button type="button" className="project-action" disabled={busy} onClick={() => requestStatus(true, false)}><Icon name="task_alt" />Marcar como concluído</button>
                 )}
-                <button type="button" className="project-action is-quiet-danger" disabled={busy} onClick={() => void changeStatus(details.isCompleted, true)}><Icon name="inventory_2" />Arquivar projeto</button>
+                <button type="button" className="project-action is-quiet-danger" disabled={busy} onClick={() => requestStatus(details.isCompleted, true)}><Icon name="inventory_2" />Arquivar projeto</button>
               </div>
+              {confirmStatus && (
+                <div className="project-status-confirm" role="alert">
+                  <span className="project-status-confirm-icon"><Icon name="warning" /></span>
+                  <div className="project-status-confirm-text">
+                    <strong>{confirmStatus.title}</strong>
+                    <p>{confirmStatus.message}</p>
+                  </div>
+                  <div className="project-status-confirm-actions">
+                    <button type="button" className="project-action" disabled={busy} onClick={() => setConfirmStatus(null)}>Cancelar</button>
+                    <button
+                      type="button"
+                      className={confirmStatus.isArchived ? 'project-action is-quiet-danger' : 'project-action is-primary'}
+                      disabled={busy}
+                      onClick={() => { const action = confirmStatus; setConfirmStatus(null); void changeStatus(action.isCompleted, action.isArchived); }}
+                    >
+                      <Icon name={confirmStatus.isArchived ? 'inventory_2' : 'task_alt'} />{busy ? 'A guardar…' : confirmStatus.isArchived ? 'Arquivar projeto' : 'Concluir projeto'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </section>
+          </div>
+        ) : mode === 'archived' ? (
+          <div className="project-archived-tasks">
+            {archivedError && <p className="error project-panel-error" role="alert">{archivedError}</p>}
+            {archivedLoading ? (
+              <div className="project-panel-loading" role="status"><span className="search-spinner" aria-hidden="true" /><p>A carregar tarefas arquivadas…</p></div>
+            ) : archivedTasks.length === 0 ? (
+              <div className="project-panel-empty project-page-empty">
+                <span><Icon name="inventory_2" /></span>
+                <h3>Sem tarefas arquivadas</h3>
+                <p>As tarefas concluídas e arquivadas neste projeto aparecem aqui e podem ser restauradas.</p>
+              </div>
+            ) : (
+              <div className="project-archived-days">
+                {archivedGroups.map(([day, items]) => (
+                  <section className="project-archived-day" key={day}>
+                    <header>
+                      <span className="project-archived-day-icon"><Icon name="event" /></span>
+                      <div>
+                        <h3>{archivedDayLabel(day)}</h3>
+                        <p>{items.length} {items.length === 1 ? 'tarefa arquivada' : 'tarefas arquivadas'}</p>
+                      </div>
+                    </header>
+                    <ul className="project-archived-task-list">
+                      {items.map((item) => {
+                        const { task } = item;
+                        return (
+                        <li key={task.id} className={task.parentId ? 'is-subtask' : undefined}>
+                          <span className="project-archived-task-check" aria-hidden="true"><Icon name={task.isDone ? 'check_box' : 'check_box_outline_blank'} /></span>
+                          <span className="project-archived-task-body">
+                            <strong>{task.title}</strong>
+                            <span className="project-archived-task-meta">
+                              {task.parentId && <span><Icon name="subdirectory_arrow_right" />Subtarefa</span>}
+                              {task.dueDay && <span><Icon name="event" />{task.dueDay.split('-').reverse().join('/')}</span>}
+                              {task.timeSpent > 0 && <span><Icon name="timer" />{formatDuration(task.timeSpent)}</span>}
+                              {task.timeEstimate !== null && <span><Icon name="schedule" />de {formatDuration(task.timeEstimate)}</span>}
+                              {task.tags.map((tag) => <span key={tag.id}><Icon name="label" />{tag.title}</span>)}
+                            </span>
+                          </span>
+                          <button type="button" className="project-action" disabled={restoringTaskId !== null} onClick={() => void restoreTask(item)}>
+                            <Icon name="restart_alt" />{restoringTaskId === task.id ? 'A restaurar…' : 'Restaurar'}
+                          </button>
+                        </li>
+                        );
+                      })}
+                    </ul>
+                  </section>
+                ))}
+              </div>
+            )}
           </div>
         ) : (
           <ProjectHistoryView mode={mode} history={history} taskCount={details.taskCount} doneCount={details.doneCount} />

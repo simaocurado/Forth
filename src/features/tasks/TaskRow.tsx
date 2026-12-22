@@ -19,7 +19,6 @@ type Props = {
   onSetDueDay: (id: string, dueDay: string | null) => Promise<void>;
   onScheduleForToday: (id: string) => Promise<void>;
   onSetDueWithTime: (id: string, dueWithTime: number | null) => Promise<void>;
-  onSetTimeEstimate: (id: string, timeEstimate: number | null) => Promise<void>;
   backlogEnabled: boolean;
   onSetBacklog: (id: string, isBacklog: boolean) => Promise<void>;
   onUpdateTitle: (id: string, title: string) => Promise<boolean>;
@@ -57,7 +56,6 @@ export default function TaskRow({
   onSetDueDay,
   onScheduleForToday,
   onSetDueWithTime,
-  onSetTimeEstimate,
   backlogEnabled,
   onSetBacklog,
   onUpdateTitle,
@@ -348,58 +346,44 @@ export default function TaskRow({
         >
           {projectPickerOpen ? (
             <>
-              <button role="menuitem" type="button" onClick={() => setProjectPickerOpen(false)}>← Voltar às ações</button>
+              <button role="menuitem" type="button" className="task-menu-back" onClick={() => setProjectPickerOpen(false)}><Icon name="arrow_back" />Voltar às ações</button>
               <div className="task-menu-separator" role="separator" />
               {availableProjects.map((project) => (
                 <button key={project.id} role="menuitem" type="button" title={project.title} onClick={() => { closeMenu(); void onMoveToProject(task.id, project.id); }}>
-                  {project.title}
+                  <Icon name={project.icon || 'list_alt'} style={project.color ? { color: project.color } : undefined} />{project.title}
                 </button>
               ))}
             </>
           ) : nestPickerOpen ? (
             <>
-              <button role="menuitem" type="button" onClick={() => setNestPickerOpen(false)}>← Voltar às ações</button>
+              <button role="menuitem" type="button" className="task-menu-back" onClick={() => setNestPickerOpen(false)}><Icon name="arrow_back" />Voltar às ações</button>
               <div className="task-menu-separator" role="separator" />
               {nestTargets.map((target) => (
                 <button key={target.id} role="menuitem" type="button" title={target.title} onClick={() => { closeMenu(); void onNestTask(task.id, target.id); }}>
-                  {target.title}
+                  <Icon name="task_alt" />{target.title}
                 </button>
               ))}
             </>
           ) : (
             <>
-              <button role="menuitem" type="button" onClick={() => { closeMenu(); startEditing(); }}>Editar título</button>
-              <button role="menuitem" type="button" onClick={() => { closeMenu(); void changeDone(!task.isDone); }}>{task.isDone ? 'Reabrir' : 'Concluir'}</button>
-              <button role="menuitem" type="button" onClick={() => { closeMenu(); onRequestNotes(task); }}>Editar notas</button>
-              <button role="menuitem" type="button" onClick={() => { closeMenu(); onRequestTags(task); }}>Etiquetas…</button>
-              {!task.parentId && <button role="menuitem" type="button" onClick={() => { closeMenu(); onRequestRepeat(task); }}>Repetir…</button>}
-              {timerRunning
-                ? <button role="menuitem" type="button" onClick={() => { closeMenu(); void onStopTimer(); }}>Parar contagem</button>
-                : <button role="menuitem" type="button" onClick={() => { closeMenu(); void onStartTimer(task.id); }}>Iniciar contagem</button>}
-              <label className="task-menu-date">Data
-                <input type="date" defaultValue={task.dueDay ?? ''} onChange={(event) => { const day = event.target.value || null; closeMenu(); void onSetDueDay(task.id, day); }} />
-              </label>
-              <label className="task-menu-date">Estimativa (min)
-                <input type="number" min="0" step="5" defaultValue={task.timeEstimate !== null ? Math.round(task.timeEstimate / 60_000) : ''} onChange={(event) => { const raw = event.target.value.trim(); const minutes = raw === '' ? null : Number(raw); if (minutes !== null && (!Number.isFinite(minutes) || minutes < 0)) return; closeMenu(); void onSetTimeEstimate(task.id, minutes === null ? null : Math.round(minutes * 60_000)); }} />
-              </label>
-              <label className="task-menu-date">Data e hora
-                <input type="datetime-local" defaultValue={task.dueWithTime !== null ? localDateTimeInput(task.dueWithTime) : `${task.dueDay ?? todayDay}T09:00`} onChange={(event) => { const timestamp = new Date(event.target.value).getTime(); if (!Number.isFinite(timestamp)) return; closeMenu(); void onSetDueWithTime(task.id, timestamp); }} />
-              </label>
-              {(task.dueDay !== todayDay || task.dueWithTime !== null) && <button role="menuitem" type="button" onClick={() => { closeMenu(); void onScheduleForToday(task.id); }}>Agendar para hoje</button>}
-              {(task.dueDay || task.dueWithTime !== null) && <button role="menuitem" type="button" onClick={() => { closeMenu(); void onSetDueDay(task.id, null); }}>Limpar data</button>}
-              {!task.parentId && canAddSubtask && <button role="menuitem" type="button" onClick={() => { closeMenu(); if (row.current) onRequestAddSubtask(task, row.current); }}>Adicionar subtarefa</button>}
-              {!task.parentId && !task.isDone && <button role="menuitem" type="button" onClick={() => { closeMenu(); void onDuplicateTask(task.id); }}>Duplicar</button>}
-              {!task.parentId && availableProjects.length > 0 && <button role="menuitem" type="button" onClick={() => setProjectPickerOpen(true)}>Mover para outro projeto…</button>}
-              {!task.parentId && !task.isDone && nestTargets.length > 0 && <button role="menuitem" type="button" onClick={() => setNestPickerOpen(true)}>Mover para dentro de…</button>}
-              {!task.parentId && backlogEnabled && <button role="menuitem" type="button" onClick={() => { closeMenu(); void onSetBacklog(task.id, !task.isBacklog); }}>{task.isBacklog ? 'Mover para tarefas' : 'Mover para backlog'}</button>}
-              {task.parentId && <button role="menuitem" type="button" onClick={() => { closeMenu(); void onPromoteSubtask(task.id); }}>Converter em tarefa principal</button>}
+              <button role="menuitem" type="button" onClick={() => { closeMenu(); startEditing(); }}><Icon name="edit" />Editar título</button>
+              <button role="menuitem" type="button" onClick={() => { closeMenu(); void changeDone(!task.isDone); }}><Icon name={task.isDone ? 'check_box' : 'check_box_outline_blank'} />{task.isDone ? 'Reabrir' : 'Concluir'}</button>
+              <button role="menuitem" type="button" onClick={() => { closeMenu(); onRequestNotes(task); }}><Icon name="notes" />Editar notas</button>
+              <button role="menuitem" type="button" onClick={() => { closeMenu(); onRequestTags(task); }}><Icon name="label" />Etiquetas…</button>
+              {!task.parentId && <button role="menuitem" type="button" onClick={() => { closeMenu(); onRequestRepeat(task); }}><Icon name="repeat" />Repetir…</button>}
+              {!task.parentId && canAddSubtask && <button role="menuitem" type="button" onClick={() => { closeMenu(); if (row.current) onRequestAddSubtask(task, row.current); }}><Icon name="playlist_add" />Adicionar subtarefa</button>}
+              {!task.parentId && !task.isDone && <button role="menuitem" type="button" onClick={() => { closeMenu(); void onDuplicateTask(task.id); }}><Icon name="content_copy" />Duplicar</button>}
+              {!task.parentId && availableProjects.length > 0 && <button role="menuitem" type="button" onClick={() => setProjectPickerOpen(true)}><Icon name="drive_file_move" />Mover para outro projeto…</button>}
+              {!task.parentId && !task.isDone && nestTargets.length > 0 && <button role="menuitem" type="button" onClick={() => setNestPickerOpen(true)}><Icon name="subdirectory_arrow_right" />Mover para dentro de…</button>}
+              {!task.parentId && backlogEnabled && <button role="menuitem" type="button" onClick={() => { closeMenu(); void onSetBacklog(task.id, !task.isBacklog); }}><Icon name={task.isBacklog ? 'list_alt' : 'inventory_2'} />{task.isBacklog ? 'Mover para tarefas' : 'Mover para backlog'}</button>}
+              {task.parentId && <button role="menuitem" type="button" onClick={() => { closeMenu(); void onPromoteSubtask(task.id); }}><Icon name="arrow_upward" />Converter em tarefa principal</button>}
               <div className="task-menu-separator" role="separator" />
-              <button role="menuitem" type="button" disabled={!canMoveUp} onClick={() => { closeMenu(); void move('up'); }}>Mover para cima</button>
-              <button role="menuitem" type="button" disabled={!canMoveDown} onClick={() => { closeMenu(); void move('down'); }}>Mover para baixo</button>
-              <button role="menuitem" type="button" disabled={!canMoveUp} onClick={() => { closeMenu(); void move('top'); }}>Mover para o início</button>
-              <button role="menuitem" type="button" disabled={!canMoveDown} onClick={() => { closeMenu(); void move('bottom'); }}>Mover para o fim</button>
+              <button role="menuitem" type="button" disabled={!canMoveUp} onClick={() => { closeMenu(); void move('up'); }}><Icon name="arrow_upward" />Mover para cima</button>
+              <button role="menuitem" type="button" disabled={!canMoveDown} onClick={() => { closeMenu(); void move('down'); }}><Icon name="arrow_downward" />Mover para baixo</button>
+              <button role="menuitem" type="button" disabled={!canMoveUp} onClick={() => { closeMenu(); void move('top'); }}><Icon name="vertical_align_top" />Mover para o início</button>
+              <button role="menuitem" type="button" disabled={!canMoveDown} onClick={() => { closeMenu(); void move('bottom'); }}><Icon name="vertical_align_bottom" />Mover para o fim</button>
               <div className="task-menu-separator" role="separator" />
-              <button role="menuitem" type="button" className="task-menu-delete" onClick={() => { closeMenu(); onRequestDelete(task); }}>Eliminar…</button>
+              <button role="menuitem" type="button" className="task-menu-delete" onClick={() => { closeMenu(); onRequestDelete(task); }}><Icon name="delete" />Eliminar…</button>
             </>
           )}
         </div>

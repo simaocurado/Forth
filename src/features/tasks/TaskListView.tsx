@@ -31,7 +31,6 @@ type Props = {
   setDueDay: (id: string, dueDay: string | null) => Promise<void>;
   scheduleForToday: (id: string) => Promise<void>;
   setDueWithTime: (id: string, dueWithTime: number | null) => Promise<void>;
-  setTimeEstimate: (id: string, timeEstimate: number | null) => Promise<void>;
   setTaskBacklog: (id: string, isBacklog: boolean) => Promise<void>;
   updateTitle: (id: string, title: string) => Promise<boolean>;
   setDone: (id: string, isDone: boolean) => Promise<boolean>;
@@ -89,7 +88,6 @@ export default function TaskListView({
   setDueDay,
   scheduleForToday,
   setDueWithTime,
-  setTimeEstimate,
   setTaskBacklog,
   updateTitle,
   setDone,
@@ -156,7 +154,6 @@ export default function TaskListView({
         onSetDueDay={setDueDay}
         onScheduleForToday={scheduleForToday}
         onSetDueWithTime={setDueWithTime}
-        onSetTimeEstimate={setTimeEstimate}
         backlogEnabled={activeProject?.isEnableBacklog ?? false}
         onSetBacklog={setTaskBacklog}
         onUpdateTitle={updateTitle}

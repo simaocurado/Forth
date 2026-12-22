@@ -64,6 +64,15 @@ pub(crate) fn save_day_review(
 }
 
 #[tauri::command]
+pub(crate) fn set_next_day_capacity(
+    day: String,
+    capacity_min: i64,
+    store: tauri::State<'_, TaskStore>,
+) -> Result<DayReview, String> {
+    store.set_next_day_capacity(&day, capacity_min)
+}
+
+#[tauri::command]
 pub(crate) fn finish_day(
     day: String,
     start_ms: i64,
@@ -93,6 +102,14 @@ pub(crate) fn list_archived_tasks(
     store: tauri::State<'_, TaskStore>,
 ) -> Result<Vec<ArchivedTask>, String> {
     store.list_archived_tasks(&day)
+}
+
+#[tauri::command]
+pub(crate) fn list_archived_tasks_for_project(
+    project_id: String,
+    store: tauri::State<'_, TaskStore>,
+) -> Result<Vec<ArchivedTask>, String> {
+    store.list_archived_tasks_for_project(&project_id)
 }
 
 #[tauri::command]
