@@ -436,7 +436,11 @@ mod tests {
             .unwrap();
         let connection = store.connect().unwrap();
         connection
-            .execute_batch("DROP TABLE calendar_blocks; PRAGMA user_version = 24;")
+            .execute_batch(
+                "DROP TABLE calendar_blocks;
+                 ALTER TABLE project_folders DROP COLUMN color;
+                 PRAGMA user_version = 24;",
+            )
             .unwrap();
         drop(connection);
         drop(store);
@@ -446,7 +450,7 @@ mod tests {
             .unwrap()
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 25);
+        assert_eq!(version, 26);
         assert_eq!(reopened.list_calendar_blocks().unwrap().len(), 0);
         assert_eq!(
             reopened.list_for_project(INBOX_PROJECT_ID).unwrap()[0].id,

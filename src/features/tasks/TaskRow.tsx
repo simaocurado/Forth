@@ -5,6 +5,7 @@ import { formatClock, formatDuration, localDateTimeInput } from '../../lib/date'
 import Icon from '../../components/Icon';
 import TaskScheduleDialog from './TaskScheduleDialog';
 import { prepareCompletionSound } from './completionSound';
+import { setDraggedTask } from '../schedule/taskDrag';
 
 type Props = {
   task: Task;
@@ -107,6 +108,8 @@ export default function TaskRow({
   const scheduledDay = task.dueDay ?? (task.dueWithTime === null ? null : localDateTimeInput(task.dueWithTime).slice(0, 10));
   const scheduledForToday = scheduledDay === todayDay;
   const scheduleLabel = scheduledDay ? scheduledForToday ? 'Hoje' : `${scheduledDay.slice(8, 10)}/${scheduledDay.slice(5, 7)}` : null;
+  const dueTime = task.dueWithTime === null ? null : new Date(task.dueWithTime).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+  const isOverdue = scheduledDay !== null && scheduledDay < todayDay && !task.isDone;
   function scheduleClick() {
     if (scheduledDay) setScheduleOpen((open) => !open);
     else void onScheduleForToday(task.id);
@@ -191,6 +194,15 @@ export default function TaskRow({
       ref={row}
       className={`${task.isDone ? 'task-row is-done' : 'task-row'}${completing ? ' is-completing' : ''}`}
       data-subtask={isNested ? 'true' : undefined}
+      draggable={!disabled && !editing}
+      onDragStart={(event) => {
+        if (editing || disabled || (event.target as HTMLElement).closest('input, textarea, button:not(.task-title)')) {
+          event.preventDefault();
+          return;
+        }
+        event.dataTransfer.effectAllowed = 'copy';
+        setDraggedTask(event.dataTransfer, { id: task.id, title: task.title, dueWithTime: task.dueWithTime });
+      }}
       tabIndex={0}
       onContextMenu={(event) => {
         if (editing) return;
@@ -255,12 +267,9 @@ export default function TaskRow({
             {task.title}
           </button>
         )}
-        {(projectTitle || task.notes || task.dueWithTime !== null || task.dueDay || task.tags.length > 0 || timerRunning || task.timeSpent > 0 || todayMs > 0 || task.timeEstimate !== null) && (
+        {(projectTitle || task.notes || task.tags.length > 0 || timerRunning || task.timeSpent > 0 || todayMs > 0 || task.timeEstimate !== null) && (
           <div className="task-inline-meta">
-            {projectTitle && <span className="task-meta">{projectTitle}</span>}
-            {task.dueWithTime !== null ? (
-              <span className="task-meta">{new Date(task.dueWithTime).toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' })}</span>
-            ) : task.dueDay && <span className="task-meta">{task.dueDay}</span>}
+            {projectTitle && <span className="task-meta task-project"><Icon name="folder" />{projectTitle}</span>}
             {(timerRunning || task.timeSpent > 0) && (
               <button
                 className={timerRunning ? 'task-timer is-running' : 'task-timer'}
@@ -269,12 +278,13 @@ export default function TaskRow({
                 onClick={() => (timerRunning ? void onStopTimer() : void onStartTimer(task.id))}
                 aria-label={timerRunning ? `Parar contagem de ${task.title}` : `Iniciar contagem de ${task.title}`}
               >
-                {timerRunning ? `● ${formatClock(task.timeSpent + elapsedMs)}` : formatDuration(task.timeSpent)}
+                <Icon name={timerRunning ? 'pause' : 'play_arrow'} />
+                {timerRunning ? formatClock(task.timeSpent + elapsedMs) : formatDuration(task.timeSpent)}
               </button>
             )}
-            {todayMs > 0 && <span className="task-meta">hoje {formatDuration(todayMs)}</span>}
-            {task.timeEstimate !== null && <span className="task-meta">de {formatDuration(task.timeEstimate)}</span>}
-            {task.notes && <button className="task-notes-indicator" type="button" disabled={disabled} onClick={() => onRequestNotes(task)} aria-label={`Editar notas de ${task.title}`}>Notas</button>}
+            {todayMs > 0 && <span className="task-meta task-today">hoje {formatDuration(todayMs)}</span>}
+            {task.timeEstimate !== null && <span className="task-meta task-estimate">de {formatDuration(task.timeEstimate)}</span>}
+            {task.notes && <button className="task-notes-indicator" type="button" disabled={disabled} onClick={() => onRequestNotes(task)} aria-label={`Editar notas de ${task.title}`}><Icon name="notes" />Notas</button>}
             {task.tags.length > 0 && (
               <span className="task-tags">
                 {task.tags.map((tag) => (
@@ -286,7 +296,7 @@ export default function TaskRow({
                     onClick={() => onRequestTags(task)}
                     aria-label={`Etiqueta ${tag.title} em ${task.title}`}
                   >
-                    {tag.title}
+                    <Icon name="label" />{tag.title}
                   </button>
                 ))}
               </span>
@@ -294,10 +304,30 @@ export default function TaskRow({
           </div>
         )}
       </div>
-      <div className="task-row-quick-actions" aria-label={`Ações rápidas de ${task.title}`}>
-        <button type="button" disabled={disabled} onClick={() => timerRunning ? void onStopTimer() : void onStartTimer(task.id)} aria-label={timerRunning ? `Parar cronómetro de ${task.title}` : `Iniciar cronómetro de ${task.title}`} title={timerRunning ? 'Parar cronómetro' : 'Iniciar cronómetro'}><Icon name={timerRunning ? 'pause' : 'play_arrow'} /></button>
-        <div className="task-row-schedule-wrap"><button type="button" disabled={disabled} className={`task-row-schedule-button${scheduledDay ? ' has-date' : ''}`} onClick={scheduleClick} aria-label={scheduledDay ? `Alterar agendamento de ${task.title}: ${scheduleLabel}` : `Agendar ${task.title} para hoje`} aria-expanded={scheduleOpen} title={scheduledDay ? `Agendada para ${scheduleLabel} · Alterar` : 'Agendar para hoje'}><Icon name={scheduledDay && !scheduledForToday ? 'event' : 'wb_sunny'} />{scheduleLabel && <span className="task-row-schedule-label">{scheduleLabel}</span>}</button>{scheduleOpen && <TaskScheduleDialog task={task} todayDay={todayDay} onClose={() => setScheduleOpen(false)} onSetDueDay={onSetDueDay} onSetDueWithTime={onSetDueWithTime} onRequestRepeat={onRequestRepeat} />}</div>
-        <button type="button" disabled={disabled} onClick={() => onOpenDetails(task)} aria-label={`Abrir detalhes de ${task.title}`} title="Abrir detalhes"><Icon name="dock_to_right" /></button>
+      <div className={scheduledDay ? 'task-row-side has-due' : 'task-row-side'}>
+        <div className="task-row-quick-actions" aria-label={`Ações rápidas de ${task.title}`}>
+          <button type="button" disabled={disabled} onClick={() => timerRunning ? void onStopTimer() : void onStartTimer(task.id)} aria-label={timerRunning ? `Parar cronómetro de ${task.title}` : `Iniciar cronómetro de ${task.title}`} title={timerRunning ? 'Parar cronómetro' : 'Iniciar cronómetro'}><Icon name={timerRunning ? 'pause' : 'play_arrow'} /></button>
+          {!scheduledDay && <div className="task-row-schedule-wrap"><button type="button" disabled={disabled} className="task-row-schedule-button" onClick={scheduleClick} aria-label={`Agendar ${task.title} para hoje`} title="Agendar para hoje"><Icon name="wb_sunny" /></button></div>}
+          <button type="button" disabled={disabled} onClick={() => onOpenDetails(task)} aria-label={`Abrir detalhes de ${task.title}`} title="Abrir detalhes"><Icon name="dock_to_right" /></button>
+        </div>
+        {scheduledDay && (
+          <div className="task-row-schedule-wrap">
+            <button
+              type="button"
+              disabled={disabled}
+              className={`task-due-badge${scheduledForToday ? ' is-today' : ''}${isOverdue ? ' is-overdue' : ''}`}
+              onClick={scheduleClick}
+              aria-label={scheduledForToday ? `Alterar agendamento de ${task.title}: hoje${dueTime ? ` às ${dueTime}` : ''}` : `Alterar agendamento de ${task.title}: ${scheduleLabel}${dueTime ? ` às ${dueTime}` : ''}`}
+              aria-expanded={scheduleOpen}
+              title={scheduledDay ? `Agendada para ${scheduledForToday ? 'hoje' : scheduleLabel}${dueTime ? ` às ${dueTime}` : ''} · Alterar` : 'Agendar para hoje'}
+            >
+              <Icon name={scheduledForToday ? 'wb_sunny' : 'event'} />
+              <span>{scheduleLabel}</span>
+              {dueTime && <small>{dueTime}</small>}
+            </button>
+            {scheduleOpen && <TaskScheduleDialog task={task} todayDay={todayDay} onClose={() => setScheduleOpen(false)} onSetDueDay={onSetDueDay} onSetDueWithTime={onSetDueWithTime} onRequestRepeat={onRequestRepeat} />}
+          </div>
+        )}
       </div>
       {menuPosition && (
         <div

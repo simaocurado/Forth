@@ -13,6 +13,7 @@ export type ProjectFolder = {
   title: string;
   orderKey: number;
   parentId: string | null;
+  color: string | null;
 };
 
 export const INBOX_PROJECT_ID = 'INBOX_PROJECT';

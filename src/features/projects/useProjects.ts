@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type Dispatch, type FormEvent, ty
 import { invoke } from '@tauri-apps/api/core';
 import { INBOX_PROJECT_ID, type Project, type ProjectFolder } from '../../types/project';
 import type { Timer } from '../../types/timer';
+import { DEFAULT_FOLDER_COLOR, normalizeFolderColor } from './folderColor';
 
 export type ProjectDropTarget =
   | { kind: 'project'; projectId: string; position: 'before' | 'after' }
@@ -23,7 +24,7 @@ type Params = {
   setError: (error: string | null) => void;
   setTimer: Dispatch<SetStateAction<Timer | null>>;
   setDetailTaskId: Dispatch<SetStateAction<string | null>>;
-  setProjectPanel: Dispatch<SetStateAction<'settings' | 'history' | 'metrics' | 'archived' | null>>;
+  setProjectPanel: Dispatch<SetStateAction<'settings' | 'history' | 'metrics' | null>>;
   setDataVersion: Dispatch<SetStateAction<number>>;
   setLineMenu: (value: null) => void;
   setVisibilityMenuOpen: Dispatch<SetStateAction<boolean>>;
@@ -57,6 +58,7 @@ export function useProjects({
   const [projectBacklog, setProjectBacklog] = useState(false);
   const [folderDialog, setFolderDialog] = useState<{ mode: 'create'; parentId: string | null } | { mode: 'edit'; folder: ProjectFolder } | null>(null);
   const [folderTitleDraft, setFolderTitleDraft] = useState('');
+  const [folderColorDraft, setFolderColorDraft] = useState(DEFAULT_FOLDER_COLOR);
   const [folderToDelete, setFolderToDelete] = useState<ProjectFolder | null>(null);
   const [projectFolderTarget, setProjectFolderTarget] = useState<Project | null>(null);
   const [projectFolderChoice, setProjectFolderChoice] = useState('');
@@ -210,12 +212,14 @@ export function useProjects({
   function openCreateFolder(parentId: string | null) {
     setError(null);
     setFolderTitleDraft('');
+    setFolderColorDraft(DEFAULT_FOLDER_COLOR);
     setFolderDialog({ mode: 'create', parentId });
   }
 
   function openEditFolder(folder: ProjectFolder) {
     setError(null);
     setFolderTitleDraft(folder.title);
+    setFolderColorDraft(normalizeFolderColor(folder.color));
     setFolderDialog({ mode: 'edit', folder });
   }
 
@@ -245,13 +249,15 @@ export function useProjects({
         const created = await invoke<ProjectFolder>('create_project_folder', {
           title,
           parentId: folderDialog.parentId,
+          color: folderColorDraft,
         });
         setFolders((current) => [...current, created]);
         setExpandedFolders((current) => ({ ...current, [created.parentId ?? 'root']: true }));
       } else {
-        const updated = await invoke<ProjectFolder>('rename_project_folder', {
+        const updated = await invoke<ProjectFolder>('update_project_folder', {
           folderId: folderDialog.folder.id,
           title,
+          color: folderColorDraft,
         });
         setFolders((current) => current.map((folder) => folder.id === updated.id ? updated : folder));
       }
@@ -458,6 +464,8 @@ export function useProjects({
     setFolderDialog,
     folderTitleDraft,
     setFolderTitleDraft,
+    folderColorDraft,
+    setFolderColorDraft,
     folderToDelete,
     setFolderToDelete,
     projectFolderTarget,

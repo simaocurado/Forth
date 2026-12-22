@@ -94,6 +94,7 @@ mod tests {
                 ALTER TABLE projects DROP COLUMN icon;
                 ALTER TABLE projects DROP COLUMN color;
                 ALTER TABLE projects DROP COLUMN notes;
+                ALTER TABLE project_folders DROP COLUMN color;
                 PRAGMA user_version = 16;",
             )
             .unwrap();
@@ -205,7 +206,7 @@ mod tests {
             connection
                 .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
                 .unwrap(),
-            25
+            26
         );
         drop(connection);
         cleanup(&path);
@@ -254,7 +255,7 @@ mod tests {
             connection
                 .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
                 .unwrap(),
-            25
+            26
         );
         drop(connection);
         cleanup(&path);
@@ -409,7 +410,7 @@ mod tests {
             .unwrap()
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 25);
+        assert_eq!(version, 26);
         drop(migrated);
         cleanup(&path);
     }
@@ -469,7 +470,7 @@ mod tests {
             .unwrap()
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 25);
+        assert_eq!(version, 26);
         drop(migrated);
         cleanup(&path);
     }
@@ -521,7 +522,7 @@ mod tests {
             .unwrap()
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 25);
+        assert_eq!(version, 26);
         drop(migrated);
         cleanup(&path);
     }
@@ -568,8 +569,48 @@ mod tests {
             .unwrap()
             .query_row("PRAGMA user_version", [], |row| row.get(0))
             .unwrap();
-        assert_eq!(version, 25);
+        assert_eq!(version, 26);
         drop(migrated);
+        cleanup(&path);
+    }
+    #[test]
+    fn version_twenty_five_database_adds_folder_color_without_losing_folders() {
+        let path = test_path();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE project_folders (
+                   id TEXT PRIMARY KEY NOT NULL,
+                   title TEXT NOT NULL,
+                   order_key INTEGER NOT NULL,
+                   parent_id TEXT REFERENCES project_folders(id)
+                 );
+                 INSERT INTO project_folders VALUES ('folder-1', 'Trabalho', 1, NULL);
+                 PRAGMA user_version = 25;",
+            )
+            .unwrap();
+        drop(connection);
+
+        let migrated = TaskStore::new(path.clone()).unwrap();
+        let folders = migrated.list_project_folders().unwrap();
+        assert_eq!(folders.len(), 1);
+        assert_eq!(folders[0].id, "folder-1");
+        assert_eq!(folders[0].title, "Trabalho");
+        assert_eq!(folders[0].color, None);
+        let updated = migrated
+            .update_project_folder("folder-1", "Trabalho", Some("#b967d3"))
+            .unwrap();
+        assert_eq!(updated.color.as_deref(), Some("#b967d3"));
+        drop(migrated);
+        let connection = Connection::open(&path).unwrap();
+        assert_eq!(
+            connection
+                .query_row("PRAGMA user_version", [], |row| row.get::<_, i64>(0))
+                .unwrap(),
+            26
+        );
+        drop(connection);
         cleanup(&path);
     }
 }

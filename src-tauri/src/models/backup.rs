@@ -28,6 +28,4 @@ pub struct ImportSummary {
     pub projects: usize,
     pub tags: usize,
     pub safety_copy: Option<String>,
-    #[serde(default)]
-    pub skipped: Vec<String>,
 }

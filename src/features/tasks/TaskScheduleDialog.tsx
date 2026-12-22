@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import Icon from '../../components/Icon';
+import { Dialog } from '../../components/Dialog';
 import { localDateTimeInput } from '../../lib/date';
 import type { Task } from '../../types/task';
 
@@ -48,14 +49,14 @@ export default function TaskScheduleDialog(props: Props) {
 
   useEffect(() => {
     const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
+      if (event.key !== 'Escape' || working) return;
       event.preventDefault();
       event.stopImmediatePropagation();
       onClose();
     };
     window.addEventListener('keydown', closeOnEscape, true);
     return () => window.removeEventListener('keydown', closeOnEscape, true);
-  }, [onClose]);
+  }, [onClose, working]);
 
   function choose(day: string) {
     setSelectedDay(day);
@@ -77,8 +78,24 @@ export default function TaskScheduleDialog(props: Props) {
     }
   }
 
-  return createPortal(<div className="task-schedule-backdrop" onMouseDown={(event) => { if (!working && event.target === event.currentTarget) onClose(); }}>
-    <div className="task-schedule-dialog" role="dialog" aria-modal="true" aria-label={`${isDeadline ? 'Definir prazo de' : 'Agendar'} ${task.title}`}>
+  return createPortal(
+    <Dialog
+      onClose={onClose}
+      busy={working}
+      className="task-schedule-dialog"
+      backdropClassName="task-schedule-backdrop"
+      labelledBy="task-schedule-title"
+      describedBy="task-schedule-subtitle"
+      initialFocusSelector=".task-schedule-days button.selected, .task-schedule-shortcuts button.selected"
+    >
+      <header className="task-schedule-head">
+        <span className="task-schedule-head-icon"><Icon name={isDeadline ? 'flag' : 'event'} /></span>
+        <div className="task-schedule-head-text">
+          <h2 id="task-schedule-title">{isDeadline ? 'Definir prazo' : 'Agendar tarefa'}</h2>
+          <p id="task-schedule-subtitle">{task.title}</p>
+        </div>
+        <button type="button" className="task-schedule-close" disabled={working} onClick={onClose} aria-label="Fechar" title="Fechar"><Icon name="close" /></button>
+      </header>
       <div className="task-schedule-shortcuts">
         {[
           { label: 'Hoje', icon: 'wb_sunny', day: todayDay },
@@ -92,7 +109,12 @@ export default function TaskScheduleDialog(props: Props) {
       <div className="task-schedule-days">{cells.map((day, index) => day === null ? <span key={`empty-${index}`} /> : <button key={day} type="button" disabled={working} className={selectedDay === dayString(new Date(month.getFullYear(), month.getMonth(), day, 12)) ? 'selected' : ''} aria-label={new Date(month.getFullYear(), month.getMonth(), day, 12).toLocaleDateString('pt-PT', { day: 'numeric', month: 'long', year: 'numeric' })} onClick={() => choose(dayString(new Date(month.getFullYear(), month.getMonth(), day, 12)))}>{day}</button>)}</div>
       {!isDeadline && <div className="task-schedule-bottom"><label><Icon name="schedule" /><span>Hora <input type="time" value={time} disabled={working} onChange={(event) => setTime(event.target.value)} /></span></label><button type="button" disabled={working || !!task.parentId} onClick={() => { onClose(); props.onRequestRepeat(task); }}><Icon name="repeat" /> Repetir</button></div>}
       {error && <p className="error" role="alert">{error}</p>}
-      <div className="task-schedule-footer"><button type="button" disabled={working} onClick={onClose}>Cancelar</button><button type="button" className="task-schedule-clear" disabled={working} onClick={() => void save(null)}><Icon name="event_busy" /> {isDeadline ? 'Remover prazo' : 'Remover data'}</button><button type="button" className="task-schedule-confirm" disabled={working} onClick={() => void save(selectedDay)}><Icon name={isDeadline ? 'flag' : 'event'} /> {isDeadline ? 'Definir prazo' : 'Agendar'}</button></div>
-    </div>
-  </div>, document.body);
+      <div className="task-schedule-footer">
+        <button type="button" className="task-schedule-cancel" disabled={working} onClick={onClose}>Cancelar</button>
+        <button type="button" className="task-schedule-clear" disabled={working} onClick={() => void save(null)}><Icon name="event_busy" /> {isDeadline ? 'Remover prazo' : 'Remover data'}</button>
+        <button type="button" className="task-schedule-confirm" disabled={working} onClick={() => void save(selectedDay)}><Icon name={isDeadline ? 'flag' : 'event'} /> {working ? 'A guardar…' : isDeadline ? 'Definir prazo' : 'Agendar'}</button>
+      </div>
+    </Dialog>,
+    document.body,
+  );
 }

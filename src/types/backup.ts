@@ -17,5 +17,4 @@ export type ImportSummary = {
   projects: number;
   tags: number;
   safetyCopy: string | null;
-  skipped: string[];
 };

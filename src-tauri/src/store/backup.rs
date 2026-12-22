@@ -93,7 +93,6 @@ impl TaskStore {
             projects: document.projects.len(),
             tags: document.tags.len(),
             safety_copy,
-            skipped: Vec::new(),
         })
     }
 
@@ -103,71 +102,6 @@ impl TaskStore {
         fs::create_dir_all(self.backups_dir()).map_err(|error| error.to_string())?;
         fs::copy(&self.path, &copy_path).map_err(|error| error.to_string())?;
         Ok(Some(copy_name))
-    }
-
-    pub fn import_super_productivity_backup(&self, name: &str) -> Result<ImportSummary, String> {
-        validate_backup_name(name)?;
-        let path = self.backups_dir().join(name);
-        let contents = fs::read_to_string(&path).map_err(|error| error.to_string())?;
-        let value: serde_json::Value = serde_json::from_str(&contents)
-            .map_err(|error| format!("Backup do Super Productivity ilegível: {error}"))?;
-        let data_value = value
-            .get("data")
-            .ok_or_else(|| "O ficheiro não tem uma secção \"data\".".to_owned())?
-            .clone();
-        if data_value.get("task").is_none() || data_value.get("project").is_none() {
-            return Err("O backup não parece vir do Super Productivity.".to_owned());
-        }
-        let mut skipped = Vec::new();
-        if let Some(object) = data_value.as_object() {
-            for key in object.keys() {
-                if matches!(key.as_str(), "project" | "task" | "tag") {
-                    continue;
-                }
-                let non_empty = match object.get(key) {
-                    Some(serde_json::Value::Object(inner)) => {
-                        inner
-                            .get("ids")
-                            .and_then(|ids| ids.as_array())
-                            .map(|ids| !ids.is_empty())
-                            .unwrap_or(false)
-                            || inner
-                                .get("entities")
-                                .and_then(|entities| entities.as_object())
-                                .map(|entities| !entities.is_empty())
-                                .unwrap_or(false)
-                            || !inner.is_empty()
-                    }
-                    Some(serde_json::Value::Array(items)) => !items.is_empty(),
-                    Some(serde_json::Value::Null) | None => false,
-                    Some(_) => true,
-                };
-                if non_empty {
-                    skipped.push(key.to_owned());
-                }
-            }
-        }
-        let backup: SpBackup = serde_json::from_value(value)
-            .map_err(|error| format!("Backup do Super Productivity ilegível: {error}"))?;
-        let data = backup
-            .data
-            .ok_or_else(|| "O ficheiro não contém dados de backup.".to_owned())?;
-        let document = super_productivity_document(&data)?;
-        validate_backup(&document)?;
-        let safety_copy = self.make_safety_copy()?;
-        let mut connection = self.connect().map_err(|error| error.to_string())?;
-        let transaction = connection
-            .transaction()
-            .map_err(|error| error.to_string())?;
-        write_backup_document(&transaction, &document)?;
-        transaction.commit().map_err(|error| error.to_string())?;
-        Ok(ImportSummary {
-            tasks: document.tasks.len(),
-            projects: document.projects.len(),
-            tags: document.tags.len(),
-            safety_copy,
-            skipped,
-        })
     }
 }
 
@@ -204,7 +138,7 @@ pub(crate) fn read_backup_document(connection: &Connection) -> Result<BackupDocu
     let project_folders = {
         let mut statement = connection
             .prepare(
-                "SELECT id, title, order_key, parent_id FROM project_folders
+                "SELECT id, title, order_key, parent_id, color FROM project_folders
                  ORDER BY order_key ASC, id ASC",
             )
             .map_err(|error| error.to_string())?;
@@ -215,6 +149,7 @@ pub(crate) fn read_backup_document(connection: &Connection) -> Result<BackupDocu
                     title: row.get(1)?,
                     order_key: row.get(2)?,
                     parent_id: row.get(3)?,
+                    color: row.get(4)?,
                 })
             })
             .map_err(|error| error.to_string())?;
@@ -496,305 +431,6 @@ pub(crate) fn validate_backup_name(name: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn super_productivity_document(data: &SpData) -> Result<BackupDocument, String> {
-    let created_at = now_ms()?;
-    let project_collection = data
-        .project
-        .as_ref()
-        .ok_or_else(|| "O backup não tem projetos.".to_owned())?;
-    let task_collection = data
-        .task
-        .as_ref()
-        .ok_or_else(|| "O backup não tem tarefas.".to_owned())?;
-
-    fn add_project(
-        projects: &mut Vec<BackupProject>,
-        project_ids: &mut HashSet<String>,
-        project: &SpProject,
-        order_key: i64,
-    ) {
-        if project.is_archived {
-            return;
-        }
-        let title = project.title.trim();
-        projects.push(BackupProject {
-            id: project.id.clone(),
-            title: if title.is_empty() {
-                "Projeto importado".to_owned()
-            } else {
-                title.to_owned()
-            },
-            order_key,
-            is_enable_backlog: !project.backlog_task_ids.is_empty(),
-            is_hidden_from_menu: project.is_hidden_from_menu,
-            folder_id: None,
-            is_completed: false,
-            is_archived: false,
-            completed_at: None,
-            icon: None,
-            color: None,
-            notes: String::new(),
-        });
-        project_ids.insert(project.id.clone());
-    }
-    let mut projects = Vec::new();
-    let mut project_ids = HashSet::new();
-    for (index, id) in project_collection.ids.iter().enumerate() {
-        if let Some(project) = project_collection.entities.get(id) {
-            add_project(&mut projects, &mut project_ids, project, index as i64);
-        }
-    }
-    for (index, (_, project)) in project_collection.entities.iter().enumerate() {
-        if !project_ids.contains(&project.id) {
-            add_project(
-                &mut projects,
-                &mut project_ids,
-                project,
-                (project_collection.ids.len() + index) as i64,
-            );
-        }
-    }
-    if !project_ids.contains(INBOX_PROJECT_ID) {
-        projects.push(BackupProject {
-            id: INBOX_PROJECT_ID.to_owned(),
-            title: "Inbox".to_owned(),
-            order_key: -1,
-            is_enable_backlog: false,
-            is_hidden_from_menu: false,
-            folder_id: None,
-            is_completed: false,
-            is_archived: false,
-            completed_at: None,
-            icon: None,
-            color: None,
-            notes: String::new(),
-        });
-        project_ids.insert(INBOX_PROJECT_ID.to_owned());
-    }
-    projects.sort_by_key(|project| project.order_key);
-
-    let mut tags = Vec::new();
-    let mut tag_ids = HashSet::new();
-    if let Some(collection) = &data.tag {
-        for id in &collection.ids {
-            if id == TODAY_CONTEXT_ID {
-                continue;
-            }
-            if let Some(tag) = collection.entities.get(id) {
-                if tag.title.trim().is_empty() {
-                    continue;
-                }
-                tags.push(BackupTag {
-                    id: id.clone(),
-                    title: tag.title.trim().to_owned(),
-                    created: tag.created.unwrap_or(created_at),
-                });
-                tag_ids.insert(id.clone());
-            }
-        }
-        for (id, tag) in &collection.entities {
-            if id == TODAY_CONTEXT_ID || tag_ids.contains(id) || tag.title.trim().is_empty() {
-                continue;
-            }
-            tags.push(BackupTag {
-                id: id.clone(),
-                title: tag.title.trim().to_owned(),
-                created: tag.created.unwrap_or(created_at),
-            });
-            tag_ids.insert(id.clone());
-        }
-    }
-
-    let mut parent_of: HashMap<String, String> = HashMap::new();
-    for task in task_collection.entities.values() {
-        for child in &task.sub_task_ids {
-            parent_of
-                .entry(child.clone())
-                .or_insert_with(|| task.id.clone());
-        }
-    }
-    let mut order_keys: HashMap<String, i64> = HashMap::new();
-    for id in &project_collection.ids {
-        if let Some(project) = project_collection.entities.get(id) {
-            let length = project.task_ids.len() as i64;
-            for (index, task_id) in project.task_ids.iter().enumerate() {
-                order_keys.insert(task_id.clone(), length - index as i64);
-            }
-        }
-    }
-    for task in task_collection.entities.values() {
-        for (index, child) in task.sub_task_ids.iter().enumerate() {
-            order_keys.insert(child.clone(), index as i64 + 1);
-        }
-    }
-    let backlog_ids: HashSet<String> = project_collection
-        .entities
-        .values()
-        .flat_map(|project| project.backlog_task_ids.iter().cloned())
-        .collect();
-
-    let mut pending: Vec<&SpTask> = task_collection.entities.values().collect();
-    pending.sort_by(|left, right| left.id.cmp(&right.id));
-    let mut tasks = Vec::new();
-    let mut task_time = Vec::new();
-    for task in pending {
-        if task.is_deleted.is_some() {
-            continue;
-        }
-        let Some(project_id) = task
-            .project_id
-            .clone()
-            .filter(|project_id| project_ids.contains(project_id))
-        else {
-            continue;
-        };
-        let title = task.title.trim();
-        let mut parent_id = task
-            .parent_id
-            .clone()
-            .or_else(|| parent_of.get(&task.id).cloned());
-        if let Some(parent) = &parent_id {
-            let valid = task_collection
-                .entities
-                .get(parent)
-                .map(|candidate| {
-                    candidate.parent_id.is_none()
-                        && !candidate.sub_task_ids.is_empty()
-                        && candidate.project_id.as_deref() == Some(project_id.as_str())
-                        && parent != &task.id
-                })
-                .unwrap_or(false);
-            if !valid {
-                parent_id = None;
-            }
-        }
-        let mut entries: Vec<(&String, &i64)> = task.time_spent_on_day.iter().collect();
-        entries.sort_by(|left, right| left.0.cmp(right.0));
-        let mut time_spent = 0i64;
-        let mut task_entries = Vec::new();
-        for (day, ms) in entries {
-            valid_day(day)?;
-            if *ms < 0 {
-                return Err(format!(
-                    "O tempo da tarefa {} tem um valor negativo.",
-                    task.id
-                ));
-            }
-            if *ms > 0 {
-                time_spent += *ms;
-                task_entries.push(BackupTaskTime {
-                    task_id: task.id.clone(),
-                    day: day.clone(),
-                    ms: *ms,
-                });
-            }
-        }
-        if time_spent == 0 && task.time_spent > 0 {
-            time_spent = task.time_spent;
-        }
-        let due_day = match task.due_day.clone() {
-            Some(day) if !day.trim().is_empty() => {
-                valid_day(&day)?;
-                Some(day)
-            }
-            _ => None,
-        };
-        tasks.push(BackupTask {
-            id: task.id.clone(),
-            title: if title.is_empty() {
-                "Tarefa importada".to_owned()
-            } else {
-                title.to_owned()
-            },
-            created: task.created.unwrap_or(created_at),
-            is_done: task.is_done,
-            done_on: task.done_on,
-            deleted_at: None,
-            archived_day: None,
-            delete_group: None,
-            order_key: order_keys.get(&task.id).copied().unwrap_or(0),
-            project_id,
-            parent_id,
-            is_backlog: backlog_ids.contains(&task.id),
-            due_day,
-            due_with_time: task.due_with_time.filter(|value| *value > 0),
-            notes: task.notes.clone().unwrap_or_default(),
-            time_spent,
-            time_estimate: task.time_estimate.filter(|value| *value > 0),
-        });
-        task_time.extend(task_entries);
-    }
-    let task_ids: HashSet<String> = tasks.iter().map(|task| task.id.clone()).collect();
-    let mut links = Vec::new();
-    let mut link_keys = HashSet::new();
-    for task in &tasks {
-        if let Some(source) = task_collection.entities.get(&task.id) {
-            for tag_id in &source.tag_ids {
-                if tag_ids.contains(tag_id) && link_keys.insert((task.id.clone(), tag_id.clone())) {
-                    links.push(BackupTaskTag {
-                        task_id: task.id.clone(),
-                        tag_id: tag_id.clone(),
-                    });
-                }
-            }
-        }
-    }
-    if let Some(collection) = &data.tag {
-        for (tag_id, tag) in &collection.entities {
-            if !tag_ids.contains(tag_id) {
-                continue;
-            }
-            for task_id in &tag.task_ids {
-                if task_ids.contains(task_id) && link_keys.insert((task_id.clone(), tag_id.clone()))
-                {
-                    links.push(BackupTaskTag {
-                        task_id: task_id.clone(),
-                        tag_id: tag_id.clone(),
-                    });
-                }
-            }
-        }
-    }
-
-    let active_project_id = projects
-        .iter()
-        .find(|project| project.id == INBOX_PROJECT_ID)
-        .map(|project| project.id.clone())
-        .unwrap_or_else(|| {
-            projects
-                .first()
-                .map(|project| project.id.clone())
-                .unwrap_or_else(|| INBOX_PROJECT_ID.to_owned())
-        });
-    Ok(BackupDocument {
-        format_version: BACKUP_FORMAT_VERSION,
-        source: BACKUP_SOURCE.to_owned(),
-        created_at,
-        project_folders: Vec::new(),
-        saved_views: Vec::new(),
-        projects,
-        tasks,
-        tags,
-        task_tags: links,
-        task_time,
-        habits: Vec::new(),
-        habit_entries: Vec::new(),
-        day_reviews: Vec::new(),
-        repeat_rules: Vec::new(),
-        task_deadlines: Vec::new(),
-        task_attachments: Vec::new(),
-        idea_attachments: Vec::new(),
-        idea_notes: Vec::new(),
-        calendar_blocks: Vec::new(),
-        state: BackupState {
-            active_project_id,
-            day_start: "00:00".to_owned(),
-            today_order: None,
-            idea_text: String::new(),
-        },
-    })
-}
-
 pub(crate) fn validate_backup(document: &BackupDocument) -> Result<(), String> {
     if document.format_version != BACKUP_FORMAT_VERSION {
         return Err(format!(
@@ -822,6 +458,13 @@ pub(crate) fn validate_backup(document: &BackupDocument) -> Result<(), String> {
     for folder in &document.project_folders {
         if folder.id.trim().is_empty() || folder.title.trim().is_empty() {
             return Err("Pasta inválida no backup.".to_owned());
+        }
+        if folder
+            .color
+            .as_deref()
+            .is_some_and(|value| !valid_hex_color(value))
+        {
+            return Err("Cor de pasta inválida no backup.".into());
         }
         if !folder_ids.insert(folder.id.clone()) {
             return Err(format!("Pasta repetida no backup: {}.", folder.id));
@@ -1125,9 +768,9 @@ pub(crate) fn write_backup_document(
     for folder in &document.project_folders {
         connection
             .execute(
-                "INSERT INTO project_folders (id, title, order_key, parent_id)
-                 VALUES (?1, ?2, ?3, NULL)",
-                params![folder.id, folder.title, folder.order_key],
+                "INSERT INTO project_folders (id, title, order_key, parent_id, color)
+                 VALUES (?1, ?2, ?3, NULL, ?4)",
+                params![folder.id, folder.title, folder.order_key, folder.color],
             )
             .map_err(|error| error.to_string())?;
     }
@@ -1305,87 +948,6 @@ pub(crate) fn write_backup_document(
     Ok(())
 }
 
-#[derive(Debug, Clone, Deserialize)]
-pub(crate) struct SpCollection<T> {
-    pub(crate) ids: Vec<String>,
-    pub(crate) entities: HashMap<String, T>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct SpProject {
-    pub(crate) id: String,
-    #[serde(default)]
-    pub(crate) title: String,
-    #[serde(default)]
-    pub(crate) task_ids: Vec<String>,
-    #[serde(default)]
-    pub(crate) backlog_task_ids: Vec<String>,
-    #[serde(default)]
-    pub(crate) is_archived: bool,
-    #[serde(default)]
-    pub(crate) is_hidden_from_menu: bool,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct SpTask {
-    pub(crate) id: String,
-    #[serde(default)]
-    pub(crate) title: String,
-    #[serde(default)]
-    pub(crate) created: Option<i64>,
-    #[serde(default)]
-    pub(crate) is_done: bool,
-    #[serde(default)]
-    pub(crate) done_on: Option<i64>,
-    #[serde(default)]
-    pub(crate) project_id: Option<String>,
-    #[serde(default)]
-    pub(crate) parent_id: Option<String>,
-    #[serde(default)]
-    pub(crate) sub_task_ids: Vec<String>,
-    #[serde(default)]
-    pub(crate) tag_ids: Vec<String>,
-    #[serde(default)]
-    pub(crate) notes: Option<String>,
-    #[serde(default)]
-    pub(crate) due_day: Option<String>,
-    #[serde(default)]
-    pub(crate) due_with_time: Option<i64>,
-    #[serde(default)]
-    pub(crate) time_spent_on_day: HashMap<String, i64>,
-    #[serde(default)]
-    pub(crate) time_spent: i64,
-    #[serde(default)]
-    pub(crate) time_estimate: Option<i64>,
-    #[serde(default)]
-    pub(crate) is_deleted: Option<i64>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct SpTag {
-    #[serde(default)]
-    pub(crate) title: String,
-    #[serde(default)]
-    pub(crate) created: Option<i64>,
-    #[serde(default)]
-    pub(crate) task_ids: Vec<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub(crate) struct SpData {
-    pub(crate) project: Option<SpCollection<SpProject>>,
-    pub(crate) task: Option<SpCollection<SpTask>>,
-    pub(crate) tag: Option<SpCollection<SpTag>>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-pub(crate) struct SpBackup {
-    pub(crate) data: Option<SpData>,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct BackupProject {
@@ -1419,6 +981,8 @@ pub(crate) struct BackupProjectFolder {
     pub(crate) title: String,
     pub(crate) order_key: i64,
     pub(crate) parent_id: Option<String>,
+    #[serde(default)]
+    pub(crate) color: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1581,7 +1145,9 @@ mod tests {
         store.set_active_project_id(&project.id).unwrap();
         store.set_day_start("04:30").unwrap();
         store.set_project_hidden(&project.id, true).unwrap();
-        let folder = store.create_project_folder("Casa", None).unwrap();
+        let folder = store
+            .create_project_folder("Casa", None, Some("#b967d3"))
+            .unwrap();
         store
             .set_project_folder(&project.id, Some(&folder.id))
             .unwrap();
@@ -1634,133 +1200,6 @@ mod tests {
         assert_eq!(store.list().unwrap().len(), 2);
         assert!(store.import_backup("missing.json").is_err());
         assert!(store.import_backup("../tasks.sqlite3").is_err());
-        drop(store);
-        cleanup(&path);
-    }
-    #[test]
-    fn super_productivity_backup_imports_projects_tasks_tags_and_time() {
-        let path = test_path();
-        let store = TaskStore::new(path.clone()).unwrap();
-        store.create("Nativa").unwrap();
-        let backup = serde_json::json!({
-            "timestamp": 1733000000000_i64,
-            "crossModelVersion": 4.5,
-            "data": {
-                "project": {
-                    "ids": ["INBOX_PROJECT", "P_CASA", "P_ARQUIVO"],
-                    "entities": {
-                        "INBOX_PROJECT": {
-                            "id": "INBOX_PROJECT",
-                            "title": "Inbox",
-                            "taskIds": ["t-root", "t-tagged"],
-                            "backlogTaskIds": []
-                        },
-                        "P_CASA": {
-                            "id": "P_CASA",
-                            "title": "Casa",
-                            "taskIds": ["t-home"],
-                            "backlogTaskIds": ["t-home"]
-                        },
-                        "P_ARQUIVO": {
-                            "id": "P_ARQUIVO",
-                            "title": "Arquivo",
-                            "taskIds": [],
-                            "backlogTaskIds": [],
-                            "isArchived": true
-                        }
-                    }
-                },
-                "tag": {
-                    "ids": ["TODAY", "T_SEMANA"],
-                    "entities": {
-                        "TODAY": {"id": "TODAY", "title": "Today", "taskIds": []},
-                        "T_SEMANA": {"id": "T_SEMANA", "title": "Semana", "taskIds": ["t-tagged"]}
-                    }
-                },
-                "task": {
-                    "ids": ["t-root", "t-sub", "t-tagged", "t-home", "t-deleted"],
-                    "entities": {
-                        "t-root": {
-                            "id": "t-root", "title": "Raiz", "projectId": "INBOX_PROJECT",
-                            "subTaskIds": ["t-sub"], "tagIds": [], "isDone": false,
-                            "created": 1000, "notes": "",
-                            "dueDay": "2026-12-11"
-                        },
-                        "t-sub": {
-                            "id": "t-sub", "title": "Subtarefa", "projectId": "INBOX_PROJECT",
-                            "parentId": "t-root", "subTaskIds": [], "tagIds": [], "isDone": false,
-                            "created": 1001
-                        },
-                        "t-tagged": {
-                            "id": "t-tagged", "title": "Com etiqueta", "projectId": "INBOX_PROJECT",
-                            "subTaskIds": [], "tagIds": ["T_SEMANA"], "isDone": false,
-                            "created": 1002,
-                            "timeSpentOnDay": {"2026-12-10": 90_000},
-                            "timeEstimate": 1_800_000,
-                            "notes": "Notas da origem"
-                        },
-                        "t-home": {
-                            "id": "t-home", "title": "Backlog casa", "projectId": "P_CASA",
-                            "subTaskIds": [], "tagIds": [], "isDone": false, "created": 1003
-                        },
-                        "t-deleted": {
-                            "id": "t-deleted", "title": "Eliminada", "projectId": "INBOX_PROJECT",
-                            "subTaskIds": [], "tagIds": [], "isDone": false, "created": 1004,
-                            "isDeleted": 2000
-                        }
-                    }
-                },
-                "globalConfig": {"misc": {}},
-                "archiveYoung": {"task": {"ids": [], "entities": {}}}
-            }
-        })
-        .to_string();
-        let directory = store.backups_dir();
-        std::fs::create_dir_all(&directory).unwrap();
-        std::fs::write(directory.join("sp.json"), &backup).unwrap();
-
-        let summary = store.import_super_productivity_backup("sp.json").unwrap();
-        assert_eq!(summary.projects, 2);
-        assert_eq!(summary.tasks, 4);
-        assert_eq!(summary.tags, 1);
-        assert!(summary.safety_copy.is_some());
-        assert!(summary.skipped.iter().any(|name| name == "globalConfig"));
-        assert!(summary.skipped.iter().any(|name| name == "archiveYoung"));
-
-        let inbox = store.list_for_project(INBOX_PROJECT_ID).unwrap();
-        let root = inbox.iter().find(|task| task.id == "t-root").unwrap();
-        assert_eq!(root.due_day.as_deref(), Some("2026-12-11"));
-        let subtask = inbox.iter().find(|task| task.id == "t-sub").unwrap();
-        assert_eq!(subtask.parent_id.as_deref(), Some("t-root"));
-        let tagged = inbox.iter().find(|task| task.id == "t-tagged").unwrap();
-        assert_eq!(tagged.tags.len(), 1);
-        assert_eq!(tagged.tags[0].title, "Semana");
-        assert_eq!(tagged.notes, "Notas da origem");
-        assert_eq!(tagged.time_spent, 90_000);
-        assert_eq!(tagged.time_estimate, Some(1_800_000));
-        assert_eq!(store.time_for_day("2026-12-10").unwrap()[0].ms, 90_000);
-        assert!(inbox.iter().all(|task| task.id != "t-deleted"));
-
-        let casa = store.list_for_project("P_CASA").unwrap();
-        assert_eq!(casa.len(), 1);
-        assert!(casa[0].is_backlog);
-        assert_eq!(
-            store.list_tags().unwrap()[0].title,
-            "Semana",
-            "a etiqueta virtual TODAY não é importada"
-        );
-
-        let again = store.import_super_productivity_backup("sp.json").unwrap();
-        assert_eq!(again.tasks, 4);
-        assert_eq!(store.list().unwrap().len(), 4);
-        assert!(store
-            .import_super_productivity_backup("../tasks.sqlite3")
-            .is_err());
-        std::fs::write(directory.join("not-sp.json"), "{\"data\": {}}").unwrap();
-        assert!(store
-            .import_super_productivity_backup("not-sp.json")
-            .is_err());
-        assert_eq!(store.list().unwrap().len(), 4);
         drop(store);
         cleanup(&path);
     }

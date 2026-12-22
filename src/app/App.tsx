@@ -9,8 +9,11 @@ import PomodoroView from '../features/pomodoro/PomodoroView';
 import SettingsView from '../features/settings/SettingsView';
 import PlannerView from '../features/planner/PlannerView';
 import ScheduleView from '../features/schedule/ScheduleView';
+import TodayScheduleSidebar from '../features/schedule/TodayScheduleSidebar';
+import DayStartDialog from '../features/settings/DayStartDialog';
 import IdeasView from '../features/ideas/IdeasView';
-import ProjectPanel from '../features/projects/ProjectPanel';
+import ProjectPanel, { type ProjectPageMode } from '../features/projects/ProjectPanel';
+import ArchivedProjectsPage from '../features/projects/ArchivedProjectsPage';
 import FinishDayDialog from '../features/day/FinishDayDialog';
 import RepeatDialog from '../features/tasks/RepeatDialog';
 import { SavedViewEditor, SavedViewPage } from '../features/savedViews/SavedViews';
@@ -33,6 +36,8 @@ import { useTagActions } from '../features/tags/useTagActions';
 import { useProjects } from '../features/projects/useProjects';
 import ProjectTree from '../features/projects/ProjectTree';
 import { useTaskActions } from '../features/tasks/useTaskActions';
+import { prepareCompletionSound } from '../features/tasks/completionSound';
+import { preparePomodoroSound } from '../features/pomodoro/pomodoroSound';
 import BackupDialog from '../features/backup/BackupDialog';
 import { CreateProjectDialog, DeleteProjectDialog, RenameProjectDialog, FolderDialog, DeleteFolderDialog, MoveProjectFolderDialog } from '../features/projects/ProjectDialogs';
 import { CreateTagDialog, RenameTagDialog, DeleteTagDialog, TagPickerDialog, TagsManagerDialog } from '../features/tags/TagDialogs';
@@ -49,12 +54,15 @@ export default function App() {
   const [isSearchView, setIsSearchView] = useState(false);
   const [isPomodoroView, setIsPomodoroView] = useState(false);
   const [isSettingsView, setIsSettingsView] = useState(false);
+  const [schedulePanelOpen, setSchedulePanelOpen] = useState(false);
+  const [dayStartDialogOpen, setDayStartDialogOpen] = useState(false);
   const [planningView, setPlanningView] = useState<'none' | 'planner' | 'schedule' | 'ideas'>('none');
   const [dataVersion, setDataVersion] = useState(0);
   const [dayStart, setDayStart] = useState('00:00');
   const [nowMs, setNowMs] = useState(Date.now);
   const todayDay = logicalDayKey(new Date(nowMs), dayStart);
-  const [projectPanel, setProjectPanel] = useState<'settings' | 'history' | 'metrics' | 'archived' | null>(null);
+  const [projectPanel, setProjectPanel] = useState<ProjectPageMode | null>(null);
+  const [archivedPageOpen, setArchivedPageOpen] = useState(false);
   const [finishDayOpen, setFinishDayOpen] = useState(false);
   const [repeatTask, setRepeatTask] = useState<Task | null>(null);
   const [addTaskOpen, setAddTaskOpen] = useState(false);
@@ -131,6 +139,7 @@ export default function App() {
     setIsPomodoroView,
     setIsSettingsView,
     setPlanningView,
+    closeProjectPages,
   });
   const { parentTasks, childrenByParent } = useMemo(() => {
     const parents: Task[] = [];
@@ -155,11 +164,13 @@ export default function App() {
   const isTodayView = activeProjectId === TODAY_CONTEXT_ID && activeTag === null;
   const isTagView = activeTag !== null;
   const movableTodayCount = parentTasks.filter((task) => !task.isDone).length;
-  const isTaskView = !isSearchView && !isPomodoroView && !isSettingsView && !activeSavedView && planningView === 'none';
+  const viewEditorPageActive = desktop && viewDialogOpen && editingView !== null;
+  const isTaskView = !isSearchView && !isPomodoroView && !isSettingsView && !activeSavedView && planningView === 'none' && !archivedPageOpen && !viewEditorPageActive;
+  const projectPageActive = desktop && isTaskView && projectPanel !== null && activeProject !== undefined && activeProject.id !== INBOX_PROJECT_ID;
+  const archivedPageActive = desktop && archivedPageOpen;
   const detailTask = isTaskView && detailTaskId ? tasks.find((task) => task.id === detailTaskId) ?? null : null;
   const timerCandidates = isTaskView ? tasks.filter((task) => !task.isDone) : [];
   const completedCount = parentTasks.filter((task) => task.isDone).length;
-  const firstCompletedIndex = parentTasks.findIndex((task) => task.isDone);
   const firstBacklogIndex = parentTasks.findIndex((task) => !task.isDone && task.isBacklog);
 
   function openAddTask() {
@@ -200,7 +211,7 @@ export default function App() {
     setTasks(await loadTasks(projectId));
   }, [loadTasks]);
 
-  const { theme, setTheme, completionSoundEnabled, setCompletionSoundEnabled } = usePreferences(desktop, setError);
+  const { theme, setTheme, accent, setAccent, completionSoundEnabled, setCompletionSoundEnabled } = usePreferences(desktop, setError);
   const { searchQuery, setSearchQuery, includeCompleted, setIncludeCompleted, searchResponse, searchLoading } = useSearch(desktop, isSearchView, setError);
   const {
     timer,
@@ -243,6 +254,8 @@ export default function App() {
     setFolderDialog,
     folderTitleDraft,
     setFolderTitleDraft,
+    folderColorDraft,
+    setFolderColorDraft,
     folderToDelete,
     setFolderToDelete,
     projectFolderTarget,
@@ -345,8 +358,6 @@ export default function App() {
     restoreTarget,
     setRestoreTarget,
     backupStatus,
-    backupFormat,
-    setBackupFormat,
     exportBackup,
     openBackups,
     restoreBackup,
@@ -414,6 +425,21 @@ export default function App() {
     taskToTag,
     setTaskToTag,
   });
+
+  useEffect(() => {
+    if (!desktop) return;
+    const unlock = () => { prepareCompletionSound(); preparePomodoroSound(); };
+    window.addEventListener('pointerdown', unlock, { once: true, capture: true });
+    window.addEventListener('keydown', unlock, { once: true, capture: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock, true);
+      window.removeEventListener('keydown', unlock, true);
+    };
+  }, [desktop]);
+
+  useEffect(() => {
+    setError(null);
+  }, [activeProjectId, activeTagId, activeViewId, isSearchView, isPomodoroView, isSettingsView, planningView]);
 
   useEffect(() => {
     const updateToday = () => setNowMs(Date.now());
@@ -498,7 +524,28 @@ export default function App() {
     setPendingFocusTaskId(null);
   }, [pendingFocusTaskId, loading, tasks]);
 
+  function closeProjectPages() {
+    setProjectPanel(null);
+    setArchivedPageOpen(false);
+    setViewDialogOpen(false);
+    setEditingView(null);
+  }
+
+  function openViewEditor(target: SavedView | null) {
+    closeProjectPages();
+    setError(null);
+    if (target) {
+      setIsSearchView(false);
+      setIsPomodoroView(false);
+      setIsSettingsView(false);
+      setPlanningView('none');
+    }
+    setEditingView(target);
+    setViewDialogOpen(true);
+  }
+
   function selectTag(tagId: string) {
+    closeProjectPages();
     setActiveViewId(null);
     setIsPomodoroView(false);
     setIsSettingsView(false);
@@ -517,6 +564,7 @@ export default function App() {
 
   async function selectProject(projectId: string) {
     if (saving) return;
+    closeProjectPages();
     setActiveViewId(null);
     setIsPomodoroView(false);
     setIsSettingsView(false);
@@ -543,6 +591,7 @@ export default function App() {
 
   async function openSearchResult(result: TaskSearchResult) {
     if (saving) return;
+    closeProjectPages();
     setIsPomodoroView(false);
     setIsSettingsView(false);
     setPlanningView('none');
@@ -569,6 +618,7 @@ export default function App() {
 
   async function restoreSearchResult(result: TaskSearchResult) {
     if (saving) return;
+    closeProjectPages();
     setIsPomodoroView(false);
     setIsSettingsView(false);
     setPlanningView('none');
@@ -603,6 +653,7 @@ export default function App() {
       if (target instanceof HTMLElement && (target.isContentEditable || target.matches('input, textarea'))) return;
       event.preventDefault();
       if (!saving && desktop) {
+        closeProjectPages();
         setIsPomodoroView(false);
         setIsSettingsView(false);
         setPlanningView('none');
@@ -614,18 +665,22 @@ export default function App() {
     return () => window.removeEventListener('keydown', openSearch);
   }, [saving, desktop, isSearchView]);
 
-  async function changeDayStart(time: string) {
-    if (!time || time === dayStart || saving) return;
+  async function saveDayStart(time: string) {
+    if (!time || saving) return;
+    if (time === dayStart) {
+      setDayStartDialogOpen(false);
+      return;
+    }
     const previous = dayStart;
     setDayStart(time);
     setSaving(true);
-    setError(null);
     try {
       await invoke<string>('set_day_start', { time });
       setNowMs(Date.now());
+      setDayStartDialogOpen(false);
     } catch (cause) {
       setDayStart(previous);
-      setError(String(cause));
+      throw cause;
     } finally {
       setSaving(false);
     }
@@ -662,7 +717,7 @@ export default function App() {
       {macDesktop && <div className="window-drag-region" data-tauri-drag-region aria-hidden="true" />}
       <aside className={sidebarExpanded ? 'project-sidebar expanded' : 'project-sidebar'} aria-label="Projetos">
         <button className="sidebar-toggle" type="button" onClick={() => setSidebarExpanded((open) => !open)} aria-label={sidebarExpanded ? 'Recolher navegação' : 'Expandir navegação'} aria-expanded={sidebarExpanded}>
-          <img className="app-logo" src="/forth-logo.png" alt="" />
+          <img className="app-logo" src="/logoForth.png" alt="" />
           <span className="sidebar-label app-name">Forth</span>
           <Icon name={sidebarExpanded ? 'chevron_left' : 'chevron_right'} className="sidebar-chevron" />
         </button>
@@ -690,13 +745,13 @@ export default function App() {
               {project.id === activeProjectId && !isTagView && isTaskView && <span className="sidebar-task-count sidebar-label" aria-label={`${parentTasks.length} tarefas`}>{parentTasks.length || ''}</span>}
             </button>
           ))}
-          {desktop && <button type="button" className={planningView === 'planner' ? 'project-link active' : 'project-link'} onClick={() => { setPlanningView('planner'); setIsSearchView(false); setIsPomodoroView(false); setIsSettingsView(false); }} disabled={saving} aria-current={planningView === 'planner' ? 'page' : undefined} title="Planeador"><span className="project-icon"><Icon name="edit_calendar" /></span><span className="sidebar-label">Planeador</span></button>}
-          {desktop && <button type="button" className={planningView === 'schedule' ? 'project-link active' : 'project-link'} onClick={() => { setPlanningView('schedule'); setIsSearchView(false); setIsPomodoroView(false); setIsSettingsView(false); }} disabled={saving} aria-current={planningView === 'schedule' ? 'page' : undefined} title="Horário"><span className="project-icon"><Icon name="schedule" /></span><span className="sidebar-label">Horário</span></button>}
-          {desktop && <button type="button" className={planningView === 'ideas' ? 'project-link active' : 'project-link'} onClick={() => { setPlanningView('ideas'); setIsSearchView(false); setIsPomodoroView(false); setIsSettingsView(false); }} disabled={saving} aria-current={planningView === 'ideas' ? 'page' : undefined} title="Ideias"><span className="project-icon"><Icon name="lightbulb" /></span><span className="sidebar-label">Ideias</span></button>}
+          {desktop && <button type="button" className={planningView === 'planner' ? 'project-link active' : 'project-link'} onClick={() => { closeProjectPages(); setPlanningView('planner'); setIsSearchView(false); setIsPomodoroView(false); setIsSettingsView(false); }} disabled={saving} aria-current={planningView === 'planner' ? 'page' : undefined} title="Planeador"><span className="project-icon"><Icon name="edit_calendar" /></span><span className="sidebar-label">Planeador</span></button>}
+          {desktop && <button type="button" className={planningView === 'schedule' ? 'project-link active' : 'project-link'} onClick={() => { closeProjectPages(); setPlanningView('schedule'); setIsSearchView(false); setIsPomodoroView(false); setIsSettingsView(false); }} disabled={saving} aria-current={planningView === 'schedule' ? 'page' : undefined} title="Horário"><span className="project-icon"><Icon name="schedule" /></span><span className="sidebar-label">Horário</span></button>}
+          {desktop && <button type="button" className={planningView === 'ideas' ? 'project-link active' : 'project-link'} onClick={() => { closeProjectPages(); setPlanningView('ideas'); setIsSearchView(false); setIsPomodoroView(false); setIsSettingsView(false); }} disabled={saving} aria-current={planningView === 'ideas' ? 'page' : undefined} title="Notas"><span className="project-icon"><Icon name="notes" /></span><span className="sidebar-label">Notas</span></button>}
         </nav>
         <div className="sidebar-group-label first sidebar-label">
           <button type="button" className="sidebar-group-toggle" aria-expanded={openGroups.views} aria-controls="sidebar-views" onClick={() => setOpenGroups((value) => ({ ...value, views: !value.views }))}><Icon name={openGroups.views ? 'expand_more' : 'chevron_right'} /><span>Vistas</span></button>
-          <span className="sidebar-group-tools"><button type="button" className="sidebar-group-action always" onClick={() => { setError(null); setEditingView(null); setViewDialogOpen(true); }} aria-label="Nova vista" title="Nova vista"><Icon name="add" /></button></span>
+          <span className="sidebar-group-tools"><button type="button" className="sidebar-group-action always" onClick={() => openViewEditor(null)} aria-label="Nova vista" title="Nova vista"><Icon name="add" /></button></span>
         </div>
         {openGroups.views && <nav id="sidebar-views" aria-label="Vistas personalizadas" className="view-nav">{savedViews.map((view) => <div className={`sidebar-row${viewDrop?.viewId === view.id ? ` drop-${viewDrop.position}` : ''}`} key={view.id}
           onDragOver={(event) => {
@@ -725,7 +780,7 @@ export default function App() {
         </div>)}</nav>}
         <div className="sidebar-group-label sidebar-label">
           <button type="button" className="sidebar-group-toggle" aria-expanded={openGroups.projects} aria-controls="sidebar-projects" onClick={() => { setVisibilityMenuOpen(false); setOpenGroups((value) => ({ ...value, projects: !value.projects })); }}><Icon name={openGroups.projects ? 'expand_more' : 'chevron_right'} /><span>Projetos</span></button>
-          <span className="sidebar-group-tools"><button type="button" ref={visibilityTrigger} className="sidebar-group-action always" onClick={toggleVisibilityMenu} aria-label="Mostrar ou ocultar projetos" title="Mostrar ou ocultar projetos" aria-haspopup="menu" aria-expanded={visibilityMenuOpen}><Icon name="visibility" /></button><button type="button" className="sidebar-group-action" disabled={saving} onClick={() => openCreateFolder(null)} aria-label="Criar pasta" title="Criar pasta"><Icon name="create_new_folder" /></button><button type="button" className="sidebar-group-action always" disabled={saving} onClick={() => { setError(null); setProjectDialogFolderId(null); setProjectDialogOpen(true); }} aria-label="Criar projeto" title="Criar projeto"><Icon name="add" /></button></span>
+          <span className="sidebar-group-tools"><button type="button" ref={visibilityTrigger} className="sidebar-group-action sidebar-visibility-action" onClick={toggleVisibilityMenu} aria-label="Mostrar ou ocultar projetos" title="Mostrar ou ocultar projetos" aria-haspopup="menu" aria-expanded={visibilityMenuOpen}><Icon name="visibility" /></button><button type="button" className="sidebar-group-action" disabled={saving} onClick={() => openCreateFolder(null)} aria-label="Criar pasta" title="Criar pasta"><Icon name="create_new_folder" /></button><button type="button" className="sidebar-group-action always" disabled={saving} onClick={() => { setError(null); setProjectDialogFolderId(null); setProjectDialogOpen(true); }} aria-label="Criar projeto" title="Criar projeto"><Icon name="add" /></button></span>
         </div>
         {visibilityMenuOpen && createPortal(
           <div className="sidebar-visibility-menu" ref={visibilityMenu} role="menu" aria-label="Mostrar ou ocultar projetos" style={{ top: visibilityMenuPos.top, left: visibilityMenuPos.left }}>
@@ -750,7 +805,7 @@ export default function App() {
         {lineMenu && createPortal(
           <div ref={lineMenuRef} className="line-menu" role="menu" aria-label="Opções" style={{ top: lineMenuPos.top, left: lineMenuPos.left }}>
             {lineMenu.kind === 'view' && <>
-              <button type="button" role="menuitem" onClick={() => { setEditingView(lineMenu.view); setError(null); setViewDialogOpen(true); setLineMenu(null); }}><Icon name="edit" />Editar</button>
+              <button type="button" role="menuitem" onClick={() => { openViewEditor(lineMenu.view); setLineMenu(null); }}><Icon name="edit" />Editar</button>
               <button type="button" role="menuitem" onClick={() => { const view = lineMenu.view; setLineMenu(null); void duplicateSavedView(view); }}><Icon name="content_copy" />Duplicar</button>
               <button type="button" role="menuitem" className="line-menu-danger" onClick={() => { setViewToDelete(lineMenu.view); setLineMenu(null); }}><Icon name="delete" />Excluir</button>
             </>}
@@ -832,10 +887,10 @@ export default function App() {
         </div>
         {desktop && (
           <nav aria-label="Ferramentas" className="sidebar-footer">
-            <button type="button" className={isPomodoroView ? 'project-link active' : 'project-link'} onClick={() => { setIsPomodoroView(true); setIsSearchView(false); setIsSettingsView(false); setPlanningView('none'); }} disabled={saving} aria-current={isPomodoroView ? 'page' : undefined} title="Pomodoro">
+            <button type="button" className={isPomodoroView ? 'project-link active' : 'project-link'} onClick={() => { closeProjectPages(); setIsPomodoroView(true); setIsSearchView(false); setIsSettingsView(false); setPlanningView('none'); }} disabled={saving} aria-current={isPomodoroView ? 'page' : undefined} title="Pomodoro">
               <span className="project-icon"><Icon name="timelapse" /></span><span className="sidebar-label">Pomodoro</span>
             </button>
-            <button type="button" className={isSettingsView ? 'project-link active' : 'project-link'} onClick={() => { setIsSettingsView(true); setIsSearchView(false); setIsPomodoroView(false); setPlanningView('none'); }} disabled={saving} aria-current={isSettingsView ? 'page' : undefined} title="Configurações">
+            <button type="button" className={isSettingsView ? 'project-link active' : 'project-link'} onClick={() => { closeProjectPages(); setIsSettingsView(true); setIsSearchView(false); setIsPomodoroView(false); setPlanningView('none'); }} disabled={saving} aria-current={isSettingsView ? 'page' : undefined} title="Configurações">
               <span className="project-icon"><Icon name="settings" /></span><span className="sidebar-label">Configurações</span>
             </button>
           </nav>
@@ -859,29 +914,31 @@ export default function App() {
         if (!macDesktop || event.button !== 0 || (event.target as HTMLElement).closest('button, input, label, summary, details, a')) return;
         void getCurrentWindow().startDragging();
       }}>
-        <span className={isTaskView && !isTagView && activeProject?.id === INBOX_PROJECT_ID ? 'header-context-icon inbox-icon' : isTaskView && !isTagView && activeProject ? 'header-context-icon project-context-icon' : 'header-context-icon'} style={isTaskView && activeProject?.color ? { color: activeProject.color } : undefined}><Icon name={planningView === 'planner' ? 'edit_calendar' : planningView === 'schedule' ? 'schedule' : planningView === 'ideas' ? 'lightbulb' : isSettingsView ? 'settings' : isSearchView ? 'search' : isPomodoroView ? 'timelapse' : activeSavedView ? activeSavedView.layout === 'board' ? 'view_kanban' : 'view_list' : isTagView ? 'label' : isTodayView ? 'wb_sunny' : activeProject?.icon || 'inbox'} /></span>
-        <h1>{planningView === 'planner' ? 'Planeador' : planningView === 'schedule' ? 'Horário' : planningView === 'ideas' ? 'Ideias' : isSettingsView ? 'Configurações globais' : isSearchView ? 'Pesquisa' : isPomodoroView ? 'Pomodoro' : activeSavedView ? activeSavedView.title : isTagView ? activeTag.title : isTodayView ? 'Hoje' : activeProject?.id === INBOX_PROJECT_ID ? 'Caixa de entrada' : activeProject?.title ?? 'A carregar…'}</h1>
-        {activeSavedView && <><button type="button" className="saved-view-header-layout" disabled={saving} onClick={() => void toggleSavedViewLayout(activeSavedView)} aria-label={activeSavedView.layout === 'board' ? 'Mostrar como Lista' : 'Mostrar como Quadro'} title={activeSavedView.layout === 'board' ? 'Mostrar como Lista' : 'Mostrar como Quadro'}><Icon name={activeSavedView.layout === 'board' ? 'view_list' : 'view_kanban'} /></button><details className="header-actions saved-view-header-actions" onKeyDown={(event) => { if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus(); } }}><summary aria-label="Opções da vista" title="Opções da vista">⋮</summary><div className="header-actions-menu"><button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setEditingView(activeSavedView); setError(null); setViewDialogOpen(true); }}>Editar vista</button><button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); void duplicateSavedView(activeSavedView); }}>Duplicar vista</button><button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setViewToDelete(activeSavedView); }}>Excluir vista</button></div></details></>}
+        <span className={isTaskView && !isTagView && activeProject?.id === INBOX_PROJECT_ID ? 'header-context-icon inbox-icon' : isTaskView && !isTagView && activeProject ? 'header-context-icon project-context-icon' : 'header-context-icon'} style={isTaskView && activeProject?.color ? { color: activeProject.color } : undefined}><Icon name={viewEditorPageActive ? 'settings' : archivedPageActive ? 'inventory_2' : planningView === 'planner' ? 'edit_calendar' : planningView === 'schedule' ? 'schedule' : planningView === 'ideas' ? 'lightbulb' : isSettingsView ? 'settings' : isSearchView ? 'search' : isPomodoroView ? 'timelapse' : activeSavedView ? activeSavedView.layout === 'board' ? 'view_kanban' : 'view_list' : isTagView ? 'label' : isTodayView ? 'wb_sunny' : activeProject?.icon || 'inbox'} /></span>
+        <h1>{viewEditorPageActive ? 'Configurações da vista' : archivedPageActive ? 'Projetos arquivados' : planningView === 'planner' ? 'Planeador' : planningView === 'schedule' ? 'Horário' : planningView === 'ideas' ? 'Notas' : isSettingsView ? 'Configurações globais' : isSearchView ? 'Pesquisa' : isPomodoroView ? 'Pomodoro' : activeSavedView ? activeSavedView.title : isTagView ? activeTag.title : isTodayView ? 'Hoje' : activeProject?.id === INBOX_PROJECT_ID ? 'Caixa de entrada' : activeProject?.title ?? 'A carregar…'}</h1>
+        {activeSavedView && <><button type="button" className="saved-view-header-layout" disabled={saving} onClick={() => void toggleSavedViewLayout(activeSavedView)} aria-label={activeSavedView.layout === 'board' ? 'Mostrar como Lista' : 'Mostrar como Quadro'} title={activeSavedView.layout === 'board' ? 'Mostrar como Lista' : 'Mostrar como Quadro'}><Icon name={activeSavedView.layout === 'board' ? 'view_list' : 'view_kanban'} /></button><button type="button" className={viewEditorPageActive && editingView?.id === activeSavedView.id ? 'saved-view-header-settings active' : 'saved-view-header-settings'} disabled={saving} onClick={() => { if (viewEditorPageActive && editingView?.id === activeSavedView.id) closeProjectPages(); else openViewEditor(activeSavedView); }} aria-label="Configurações da vista" aria-pressed={viewEditorPageActive && editingView?.id === activeSavedView.id} title="Configurações da vista"><Icon name="settings" /></button><details className="header-actions saved-view-header-actions" onKeyDown={(event) => { if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus(); } }}><summary aria-label="Opções da vista" title="Opções da vista">⋮</summary><div className="header-actions-menu"><button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); void duplicateSavedView(activeSavedView); }}>Duplicar vista</button><button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setViewToDelete(activeSavedView); }}>Excluir vista</button></div></details></>}
+        {desktop && isTaskView && !isTagView && activeProject && activeProject.id !== INBOX_PROJECT_ID && (
+          <button type="button" className={projectPanel === 'settings' ? 'header-project-settings active' : 'header-project-settings'} disabled={saving} onClick={() => { setError(null); setProjectPanel((current) => current === 'settings' ? null : 'settings'); }} aria-label="Configurações do projeto" aria-pressed={projectPanel === 'settings'} title="Configurações do projeto"><Icon name="settings" /></button>
+        )}
         {desktop && isTaskView && !isTagView && (
           <details ref={headerActions} className="header-actions" onKeyDown={(event) => { if (event.key === 'Escape') { event.currentTarget.open = false; event.currentTarget.querySelector('summary')?.focus(); } }}>
             <summary aria-label="Opções da vista" title="Opções da vista">⋮</summary>
             <div className="header-actions-menu">
               {activeProject && activeProject.id !== INBOX_PROJECT_ID && <button type="button" disabled={saving} onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setError(null); setRenameTitle(activeProject.title); setProjectToRename(activeProject); }}>Renomear projeto</button>}
-              {activeProject && activeProject.id !== INBOX_PROJECT_ID && <button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setProjectPanel('settings'); }}>Configurações do projeto</button>}
               {activeProject && activeProject.id !== INBOX_PROJECT_ID && <button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setProjectPanel('history'); }}>Histórico do projeto</button>}
               {activeProject && activeProject.id !== INBOX_PROJECT_ID && <button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setProjectPanel('metrics'); }}>Métricas do projeto</button>}
-              <button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setProjectPanel('archived'); }}>Projetos arquivados</button>
               {activeProject && activeProject.id !== INBOX_PROJECT_ID && <button type="button" disabled={saving} onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setError(null); setProjectFolderChoice(activeProject.folderId ?? ''); setProjectFolderTarget(activeProject); }}>Mover para pasta…</button>}
               {activeProject && <button type="button" disabled={saving} onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); void toggleProjectBacklog(); }}>{activeProject.isEnableBacklog ? 'Desativar backlog' : 'Ativar backlog'}</button>}
               {activeProject && activeProject.id !== INBOX_PROJECT_ID && <button type="button" className="header-menu-danger" disabled={saving} onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setError(null); setProjectToDelete(activeProject); }}>Eliminar projeto…</button>}
-              {isTodayView && <label className="day-start-control" htmlFor="day-start">Início do dia<input id="day-start" type="time" value={dayStart} disabled={loading || saving} onChange={(event) => void changeDayStart(event.target.value)} /></label>}
+              {isTodayView && <button type="button" className="header-menu-day-start" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setDayStartDialogOpen(true); }}><Icon name="schedule" /><span>Início do dia</span><small>{dayStart}</small></button>}
               {isTodayView && <button type="button" onClick={(event) => { event.currentTarget.closest('details')?.removeAttribute('open'); setFinishDayOpen(true); }}>Rever o dia…</button>}
             </div>
           </details>
         )}
         <span className="header-spacer" />
         {desktop && <div className="header-quick-actions" aria-label="Ações rápidas">
-          <button id="header-search-button" type="button" className={isSearchView ? 'header-search-button active' : 'header-search-button'} disabled={saving} onClick={() => { if (isSearchView) { document.getElementById('global-search')?.focus(); return; } setIsPomodoroView(false); setIsSettingsView(false); setPlanningView('none'); setIsSearchView(true); }} aria-label="Pesquisar" aria-current={isSearchView ? 'page' : undefined} title="Pesquisar (Shift+F)"><Icon name="search" /></button>
+          <button id="header-today-schedule-button" type="button" className={schedulePanelOpen ? 'header-schedule-button active' : 'header-schedule-button'} onClick={() => setSchedulePanelOpen((open) => !open)} aria-label="Horário de hoje" aria-pressed={schedulePanelOpen} aria-controls={schedulePanelOpen ? 'today-schedule-sidebar' : undefined} title="Horário de hoje"><Icon name="schedule" /></button>
+          <button id="header-search-button" type="button" className={isSearchView ? 'header-search-button active' : 'header-search-button'} disabled={saving} onClick={() => { if (isSearchView) { document.getElementById('global-search')?.focus(); return; } closeProjectPages(); setIsPomodoroView(false); setIsSettingsView(false); setPlanningView('none'); setIsSearchView(true); }} aria-label="Pesquisar" aria-current={isSearchView ? 'page' : undefined} title="Pesquisar (Shift+F)"><Icon name="search" /></button>
           {(isTaskView || timer) && <>
           <div className="header-timer-control" ref={headerTimerPicker} onKeyDown={(event) => {
             if (event.key === 'Escape' && headerTimerPickerOpen) { event.stopPropagation(); setHeaderTimerPickerOpen(false); event.currentTarget.querySelector<HTMLButtonElement>('.header-play')?.focus(); }
@@ -902,7 +959,7 @@ export default function App() {
         </div>}
       </header>
 
-      <div className={isSettingsView ? 'work-view settings-work-view' : planningView === 'planner' ? 'work-view planner-work-view' : planningView === 'schedule' ? 'work-view schedule-work-view' : planningView === 'ideas' ? 'work-view ideas-work-view' : activeSavedView ? 'work-view saved-view-work-view' : 'work-view'}>
+      <div className={viewEditorPageActive ? 'work-view view-editor-page-work-view' : archivedPageActive || projectPageActive ? 'work-view project-page-work-view' : isSearchView ? 'work-view search-work-view' : isSettingsView ? 'work-view settings-work-view' : planningView === 'planner' ? 'work-view planner-work-view' : planningView === 'schedule' ? 'work-view schedule-work-view' : planningView === 'ideas' ? 'work-view ideas-work-view' : activeSavedView ? 'work-view saved-view-work-view' : 'work-view'}>
 
       {!desktop && (
         <p className="notice" role="status">
@@ -910,7 +967,7 @@ export default function App() {
         </p>
       )}
 
-      {desktop && isTaskView && addTaskOpen && (
+      {desktop && isTaskView && addTaskOpen && !projectPageActive && (
         <form id="task-create-form" onSubmit={addTask} className="task-form">
           <label htmlFor="task-title" className="visually-hidden">Nova tarefa</label>
           <div className="task-form-row">
@@ -931,9 +988,14 @@ export default function App() {
         </form>
       )}
 
-      {error && <p role="alert" className="error">{error}</p>}
+      {error && (
+        <div role="alert" className="error error-banner">
+          <span className="error-banner-content"><Icon name="error" /><span>{error}</span></span>
+          <button type="button" className="error-close" onClick={() => setError(null)} aria-label="Fechar mensagem" title="Fechar"><Icon name="close" /></button>
+        </div>
+      )}
 
-      {desktop && <PomodoroView active={isPomodoroView} onNotice={setNotice} />}
+      {desktop && <PomodoroView active={isPomodoroView} onNotice={setNotice} onOpen={() => { closeProjectPages(); setIsPomodoroView(true); setIsSearchView(false); setIsSettingsView(false); setPlanningView('none'); }} />}
 
       {desktop && isSearchView && (
         <SearchView
@@ -950,16 +1012,18 @@ export default function App() {
         />
       )}
 
-      {desktop && isSettingsView && <SettingsView theme={theme} onThemeChange={setTheme} completionSoundEnabled={completionSoundEnabled} onCompletionSoundChange={(enabled) => { setCompletionSoundEnabled(enabled); localStorage.setItem('forth-completion-sound', enabled ? 'on' : 'off'); }} onExportBackup={() => void exportBackup()} onOpenBackups={() => void openBackups()} onOpenTagsManager={openTagsManager} onToggleTags={toggleTagsMenu} tagsButtonRef={tagsTrigger} tagsMenuOpen={tagsMenuOpen} tagCount={tags.length} backupStatus={backupStatus} />}
+      {desktop && isSettingsView && <SettingsView theme={theme} onThemeChange={setTheme} accent={accent} onAccentChange={setAccent} completionSoundEnabled={completionSoundEnabled} onCompletionSoundChange={(enabled) => { setCompletionSoundEnabled(enabled); localStorage.setItem('forth-completion-sound', enabled ? 'on' : 'off'); }} onExportBackup={() => void exportBackup()} onOpenBackups={() => void openBackups()} onOpenTagsManager={openTagsManager} onOpenArchivedProjects={() => { closeProjectPages(); setIsSettingsView(false); setArchivedPageOpen(true); }} onToggleTags={toggleTagsMenu} tagsButtonRef={tagsTrigger} tagsMenuOpen={tagsMenuOpen} tagCount={tags.length} backupStatus={backupStatus} />}
 
-      {desktop && planningView === 'planner' && <PlannerView todayDay={todayDay} dayStart={dayStart} refreshKey={dataVersion} onOpenTask={(task) => { void selectProject(task.projectId).then(() => setPendingFocusTaskId(task.id)); }} />}
-      {desktop && planningView === 'schedule' && <ScheduleView todayDay={todayDay} refreshKey={dataVersion} />}
+      {desktop && planningView === 'planner' && <PlannerView todayDay={todayDay} dayStart={dayStart} refreshKey={dataVersion} onTasksChanged={() => setDataVersion((version) => version + 1)} onOpenTask={(task) => { void selectProject(task.projectId).then(() => setPendingFocusTaskId(task.id)); }} />}
+      {desktop && planningView === 'schedule' && <ScheduleView todayDay={todayDay} refreshKey={dataVersion} projects={projects} onTasksChanged={() => setDataVersion((version) => version + 1)} onOpenTask={(task) => { void selectProject(task.projectId).then(() => setPendingFocusTaskId(task.id)); }} />}
       {desktop && planningView === 'ideas' && <IdeasView />}
-      {desktop && activeSavedView && planningView === 'none' && !isSearchView && !isPomodoroView && !isSettingsView && <SavedViewPage view={activeSavedView} projects={projects} tags={tags} refreshKey={dataVersion} todayDay={todayDay} completionSoundEnabled={completionSoundEnabled} onTasksChanged={() => setDataVersion((version) => version + 1)} onCreateTag={(tagId) => { setError(null); setTagTitle(templateTagName(tagId) ?? ''); setMissingTagTarget({ viewId: activeSavedView.id, tagId }); setTagDialogOpen(true); }} onViewChange={(updated) => setSavedViews((current) => current.map((view) => view.id === updated.id ? updated : view))} onOpenTask={(task) => { void selectProject(task.projectId).then(() => setPendingFocusTaskId(task.id)); }} />}
-      {desktop && projectPanel && <ProjectPanel project={activeProject && activeProject.id !== INBOX_PROJECT_ID ? activeProject : null} initialMode={projectPanel} onClose={() => setProjectPanel(null)} onChanged={async (archivedId) => { setProjects(await invoke<Project[]>('list_projects')); if (archivedId && activeProjectId === archivedId) await selectProject(INBOX_PROJECT_ID); setDataVersion((version) => version + 1); }} />}
+      {desktop && activeSavedView && planningView === 'none' && !isSearchView && !isPomodoroView && !isSettingsView && !viewDialogOpen && <SavedViewPage view={activeSavedView} projects={projects} tags={tags} refreshKey={dataVersion} todayDay={todayDay} completionSoundEnabled={completionSoundEnabled} onTasksChanged={() => setDataVersion((version) => version + 1)} onCreateTag={(tagId) => { setError(null); setTagTitle(templateTagName(tagId) ?? ''); setMissingTagTarget({ viewId: activeSavedView.id, tagId }); setTagDialogOpen(true); }} onViewChange={(updated) => setSavedViews((current) => current.map((view) => view.id === updated.id ? updated : view))} onOpenTask={(task) => { void selectProject(task.projectId).then(() => setPendingFocusTaskId(task.id)); }} />}
+      {archivedPageActive && <ArchivedProjectsPage onClose={() => { setArchivedPageOpen(false); setIsSettingsView(true); }} onRestored={async () => { setProjects(await invoke<Project[]>('list_projects')); setDataVersion((version) => version + 1); }} />}
+      {projectPageActive && projectPanel && <ProjectPanel project={activeProject ?? null} initialMode={projectPanel} onClose={() => setProjectPanel(null)} onChanged={async (archivedId) => { setProjects(await invoke<Project[]>('list_projects')); if (archivedId && activeProjectId === archivedId) await selectProject(INBOX_PROJECT_ID); setDataVersion((version) => version + 1); }} />}
       {desktop && finishDayOpen && <FinishDayDialog day={todayDay} dayStart={dayStart} onClose={() => setFinishDayOpen(false)} onSaved={async () => { if (activeProjectId) await refreshTasks(activeProjectId); setDataVersion((version) => version + 1); }} />}
       {desktop && repeatTask && <RepeatDialog key={repeatTask.id} task={repeatTask} todayDay={todayDay} onClose={() => setRepeatTask(null)} onChanged={async () => { if (activeProjectId) await refreshTasks(activeProjectId); setDataVersion((version) => version + 1); }} />}
 
+      {!projectPageActive && !archivedPageActive && !viewEditorPageActive && (
       <TaskListView
         desktop={desktop}
         isTaskView={isTaskView}
@@ -972,7 +1036,6 @@ export default function App() {
         openAddTask={openAddTask}
         parentTasks={parentTasks}
         childrenByParent={childrenByParent}
-        firstCompletedIndex={firstCompletedIndex}
         firstBacklogIndex={firstBacklogIndex}
         movableTodayCount={movableTodayCount}
         showCompleted={showCompleted}
@@ -1018,6 +1081,7 @@ export default function App() {
         setFinishDayOpen={setFinishDayOpen}
         archiveCompleted={archiveCompleted}
       />
+      )}
 
 
 
@@ -1029,18 +1093,20 @@ export default function App() {
 
 
 
-      {notice && <div className="app-toast" role="status">{notice}</div>}
+      {notice && <div className="app-toast" role="status"><Icon name="check_circle" /><span>{notice}</span></div>}
 
 
 
 
 
+
+      {dayStartDialogOpen && <DayStartDialog initialValue={dayStart} onClose={() => setDayStartDialogOpen(false)} onSave={saveDayStart} />}
 
       {projectDialogOpen && <CreateProjectDialog saving={saving} error={error} projectTitle={projectTitle} setProjectTitle={setProjectTitle} projectBacklog={projectBacklog} setProjectBacklog={setProjectBacklog} setProjectDialogOpen={setProjectDialogOpen} addProject={addProject} />}
       {tagDialogOpen && <CreateTagDialog saving={saving} error={error} tagTitle={tagTitle} setTagTitle={setTagTitle} setTagDialogOpen={setTagDialogOpen} setMissingTagTarget={setMissingTagTarget} addTag={addTag} />}
       {viewToDelete && <DeleteViewDialog saving={saving} viewToDelete={viewToDelete} setViewToDelete={setViewToDelete} deleteSavedView={deleteSavedView} />}
       {projectToDelete && <DeleteProjectDialog saving={saving} error={error} projectToDelete={projectToDelete} setProjectToDelete={setProjectToDelete} deleteProject={deleteProject} />}
-      {folderDialog && <FolderDialog saving={saving} error={error} folderDialog={folderDialog} folderTitleDraft={folderTitleDraft} setFolderTitleDraft={setFolderTitleDraft} setFolderDialog={setFolderDialog} saveFolder={saveFolder} />}
+      {folderDialog && <FolderDialog saving={saving} error={error} folderDialog={folderDialog} folderTitleDraft={folderTitleDraft} folderColorDraft={folderColorDraft} setFolderTitleDraft={setFolderTitleDraft} setFolderColorDraft={setFolderColorDraft} setFolderDialog={setFolderDialog} saveFolder={saveFolder} />}
       {folderToDelete && <DeleteFolderDialog saving={saving} folderToDelete={folderToDelete} setFolderToDelete={setFolderToDelete} deleteFolder={deleteFolder} />}
       {projectFolderTarget && <MoveProjectFolderDialog saving={saving} error={error} projectFolderTarget={projectFolderTarget} projectFolderChoice={projectFolderChoice} setProjectFolderChoice={setProjectFolderChoice} folders={folders} folderPath={folderPath} setProjectFolderTarget={setProjectFolderTarget} saveProjectFolder={saveProjectFolder} />}
       {tagRenameTarget && <RenameTagDialog saving={saving} error={error} tagRenameTitle={tagRenameTitle} setTagRenameTitle={setTagRenameTitle} setTagRenameTarget={setTagRenameTarget} renameTagFromMenu={renameTagFromMenu} />}
@@ -1057,17 +1123,16 @@ export default function App() {
         error={error}
         backups={backups}
         backupLoading={backupLoading}
-        backupFormat={backupFormat}
         restoreTarget={restoreTarget}
         onClose={() => { setBackupsOpen(false); setRestoreTarget(null); }}
-        onFormatChange={setBackupFormat}
         onRestoreTargetChange={setRestoreTarget}
         onRestore={(file) => void restoreBackup(file)}
       />
 
       {undoTask && (
         <div className="undo-bar" role="status">
-          Tarefa eliminada.
+          <Icon name="delete" />
+          <span>Tarefa eliminada.</span>
           <button type="button" onClick={() => void restoreDeleted()} disabled={saving}>
             Desfazer
           </button>
@@ -1076,6 +1141,7 @@ export default function App() {
       </div>
     </main>
     {detailTask && <TaskDetailPanel key={detailTask.id} task={detailTask} subtasks={childrenByParent.get(detailTask.id) ?? []} todayDay={todayDay} busy={saving} onClose={() => setDetailTaskId(null)} onCreateSubtask={(parentId, nextTitle) => runChange(() => createSubtask(parentId, nextTitle))} onSetDone={setDone} onSetDueDay={setDueDay} onSetDueWithTime={setDueWithTime} onSaveNotes={(id, notes) => runChange(() => invoke<Task>('set_task_notes', { id, notes }))} onRequestTags={(selectedTask) => { setError(null); setNewTagTitle(''); setTaskToTag(selectedTask); }} onRequestRepeat={setRepeatTask} />}
+    {desktop && schedulePanelOpen && <TodayScheduleSidebar refreshKey={dataVersion} onClose={() => setSchedulePanelOpen(false)} onTasksChanged={() => setDataVersion((version) => version + 1)} onOpenTask={(task) => { void selectProject(task.projectId).then(() => setPendingFocusTaskId(task.id)); }} />}
     </div>
   );
 }

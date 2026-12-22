@@ -100,7 +100,7 @@ pub(super) fn initialize(connection: &Connection) -> Result<(), Box<dyn std::err
         13 => {}
         14 => {}
         15 => {}
-        16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 => {}
+        16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 => {}
         other => return Err(format!("Versão da base de dados não suportada: {other}").into()),
     }
     if version < 9 {
@@ -153,6 +153,9 @@ pub(super) fn initialize(connection: &Connection) -> Result<(), Box<dyn std::err
     }
     if version < 25 {
         migrate_v24_to_v25(&connection)?;
+    }
+    if version < 26 {
+        migrate_v25_to_v26(&connection)?;
     }
     Ok(())
 }

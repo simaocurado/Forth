@@ -142,7 +142,7 @@ impl TaskStore {
     pub fn list_project_folders(&self) -> rusqlite::Result<Vec<ProjectFolder>> {
         let connection = self.connect()?;
         let mut statement = connection.prepare(
-            "SELECT id, title, order_key, parent_id FROM project_folders
+            "SELECT id, title, order_key, parent_id, color FROM project_folders
              ORDER BY order_key ASC, id ASC",
         )?;
         let rows = statement.query_map([], |row| {
@@ -151,6 +151,7 @@ impl TaskStore {
                 title: row.get(1)?,
                 order_key: row.get(2)?,
                 parent_id: row.get(3)?,
+                color: row.get(4)?,
             })
         })?;
         rows.collect()
@@ -160,10 +161,15 @@ impl TaskStore {
         &self,
         title: &str,
         parent_id: Option<&str>,
+        color: Option<&str>,
     ) -> Result<ProjectFolder, String> {
         let title = title.trim();
         if title.is_empty() {
             return Err("A pasta precisa de um nome.".to_owned());
+        }
+        let color = color.filter(|value| !value.is_empty());
+        if color.is_some_and(|value| !valid_hex_color(value)) {
+            return Err("Cor da pasta inválida.".to_owned());
         }
         let mut connection = self.connect().map_err(|error| error.to_string())?;
         let transaction = connection
@@ -193,12 +199,19 @@ impl TaskStore {
             title: title.to_owned(),
             order_key: next_order,
             parent_id: parent_id.map(str::to_owned),
+            color: color.map(str::to_owned),
         };
         transaction
             .execute(
-                "INSERT INTO project_folders (id, title, order_key, parent_id)
-                 VALUES (?1, ?2, ?3, ?4)",
-                params![folder.id, folder.title, folder.order_key, folder.parent_id],
+                "INSERT INTO project_folders (id, title, order_key, parent_id, color)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![
+                    folder.id,
+                    folder.title,
+                    folder.order_key,
+                    folder.parent_id,
+                    folder.color
+                ],
             )
             .map_err(|error| error.to_string())?;
         transaction.commit().map_err(|error| error.to_string())?;
@@ -219,6 +232,33 @@ impl TaskStore {
             .execute(
                 "UPDATE project_folders SET title = ?2 WHERE id = ?1",
                 params![folder_id, title],
+            )
+            .map_err(|error| error.to_string())?;
+        if changed != 1 {
+            return Err("Pasta não encontrada.".to_owned());
+        }
+        read_project_folder(&connection, folder_id)
+    }
+
+    pub fn update_project_folder(
+        &self,
+        folder_id: &str,
+        title: &str,
+        color: Option<&str>,
+    ) -> Result<ProjectFolder, String> {
+        let title = title.trim();
+        if title.is_empty() {
+            return Err("A pasta precisa de um nome.".to_owned());
+        }
+        let color = color.filter(|value| !value.is_empty());
+        if color.is_some_and(|value| !valid_hex_color(value)) {
+            return Err("Cor da pasta inválida.".to_owned());
+        }
+        let connection = self.connect().map_err(|error| error.to_string())?;
+        let changed = connection
+            .execute(
+                "UPDATE project_folders SET title = ?2, color = ?3 WHERE id = ?1",
+                params![folder_id, title, color],
             )
             .map_err(|error| error.to_string())?;
         if changed != 1 {
@@ -659,7 +699,7 @@ pub(super) fn read_project_folder(
 ) -> Result<ProjectFolder, String> {
     connection
         .query_row(
-            "SELECT id, title, order_key, parent_id FROM project_folders WHERE id = ?1",
+            "SELECT id, title, order_key, parent_id, color FROM project_folders WHERE id = ?1",
             [id],
             |row| {
                 Ok(ProjectFolder {
@@ -667,6 +707,7 @@ pub(super) fn read_project_folder(
                     title: row.get(1)?,
                     order_key: row.get(2)?,
                     parent_id: row.get(3)?,
+                    color: row.get(4)?,
                 })
             },
         )
@@ -905,8 +946,13 @@ mod tests {
     fn project_folders_nest_assign_projects_and_promote_children_on_delete() {
         let path = test_path();
         let store = TaskStore::new(path.clone()).unwrap();
-        let root = store.create_project_folder("Trabalho", None).unwrap();
-        let child = store.create_project_folder("2026", Some(&root.id)).unwrap();
+        let root = store
+            .create_project_folder("Trabalho", None, Some("#b967d3"))
+            .unwrap();
+        let child = store
+            .create_project_folder("2026", Some(&root.id), None)
+            .unwrap();
+        assert_eq!(root.color.as_deref(), Some("#b967d3"));
         assert_eq!(child.parent_id.as_deref(), Some(root.id.as_str()));
         assert_eq!(
             store
@@ -915,6 +961,16 @@ mod tests {
                 .title,
             "Este ano"
         );
+        let updated = store
+            .update_project_folder(&child.id, "Este ano", Some("#7fb2ff"))
+            .unwrap();
+        assert_eq!(updated.color.as_deref(), Some("#7fb2ff"));
+        assert!(store
+            .update_project_folder(&child.id, "Este ano", Some("azul"))
+            .is_err());
+        assert!(store
+            .create_project_folder("Cor inválida", None, Some("#12345"))
+            .is_err());
         let project = store.create_project("Casa").unwrap();
         assert_eq!(project.folder_id, None);
         let moved = store
@@ -924,12 +980,33 @@ mod tests {
         assert!(store
             .set_project_folder(&project.id, Some("missing"))
             .is_err());
-        assert!(store.create_project_folder("   ", None).is_err());
-        assert!(store.create_project_folder("X", Some("missing")).is_err());
+        assert!(store.create_project_folder("   ", None, None).is_err());
+        assert!(store
+            .create_project_folder("X", Some("missing"), None)
+            .is_err());
         drop(store);
 
         let reopened = TaskStore::new(path.clone()).unwrap();
-        assert_eq!(reopened.list_project_folders().unwrap().len(), 2);
+        let folders = reopened.list_project_folders().unwrap();
+        assert_eq!(folders.len(), 2);
+        assert_eq!(
+            folders
+                .iter()
+                .find(|folder| folder.id == root.id)
+                .unwrap()
+                .color
+                .as_deref(),
+            Some("#b967d3")
+        );
+        assert_eq!(
+            folders
+                .iter()
+                .find(|folder| folder.id == child.id)
+                .unwrap()
+                .color
+                .as_deref(),
+            Some("#7fb2ff")
+        );
         let stored = reopened
             .list_projects()
             .unwrap()
@@ -1047,9 +1124,11 @@ mod tests {
     fn folders_move_between_parents_and_reject_cycles() {
         let path = test_path();
         let store = TaskStore::new(path.clone()).unwrap();
-        let first = store.create_project_folder("A", None).unwrap();
-        let second = store.create_project_folder("B", None).unwrap();
-        let child = store.create_project_folder("C", Some(&first.id)).unwrap();
+        let first = store.create_project_folder("A", None, None).unwrap();
+        let second = store.create_project_folder("B", None, None).unwrap();
+        let child = store
+            .create_project_folder("C", Some(&first.id), None)
+            .unwrap();
         assert!(store
             .move_project_folder(&first.id, Some(&child.id), None)
             .is_err());
@@ -1122,7 +1201,7 @@ mod tests {
             .move_project(&third.id, None, Some(&first.id))
             .unwrap();
         assert_eq!(root_titles(&moved), vec!["Terceiro", "Primeiro", "Segundo"]);
-        let folder = store.create_project_folder("Casa", None).unwrap();
+        let folder = store.create_project_folder("Casa", None, None).unwrap();
         let moved = store
             .move_project(&second.id, Some(&folder.id), None)
             .unwrap();
@@ -1136,7 +1215,7 @@ mod tests {
                 .as_deref(),
             Some(folder.id.as_str())
         );
-        let folder_a = store.create_project_folder("A", None).unwrap();
+        let folder_a = store.create_project_folder("A", None, None).unwrap();
         let fourth = store.create_project("Quarto").unwrap();
         let moved = store
             .move_project(&fourth.id, Some(&folder_a.id), None)

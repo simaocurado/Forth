@@ -1,5 +1,7 @@
-type Props = { name: string; className?: string };
+import type { CSSProperties } from 'react';
 
-export default function Icon({ name, className = '' }: Props) {
-  return <span className={`material-symbol ${className}`} aria-hidden="true">{name}</span>;
+type Props = { name: string; className?: string; style?: CSSProperties };
+
+export default function Icon({ name, className = '', style }: Props) {
+  return <span className={`material-symbol ${className}`} style={style} aria-hidden="true">{name}</span>;
 }

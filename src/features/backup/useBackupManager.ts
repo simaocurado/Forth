@@ -15,7 +15,6 @@ export function useBackupManager({ saving, setSaving, setError, afterRestore }: 
   const [backupLoading, setBackupLoading] = useState(false);
   const [restoreTarget, setRestoreTarget] = useState<BackupFile | null>(null);
   const [backupStatus, setBackupStatus] = useState<string | null>(null);
-  const [backupFormat, setBackupFormat] = useState<'forth' | 'origin'>('forth');
 
   async function exportBackup() {
     if (saving) return;
@@ -52,16 +51,12 @@ export function useBackupManager({ saving, setSaving, setError, afterRestore }: 
     setSaving(true);
     setError(null);
     try {
-      const summary = await invoke<ImportSummary>(
-        backupFormat === 'origin' ? 'import_super_productivity_backup' : 'import_backup',
-        { name: file.name },
-      );
+      const summary = await invoke<ImportSummary>('import_backup', { name: file.name });
       await afterRestore();
       setRestoreTarget(null);
       setBackupsOpen(false);
       setBackupStatus(
-        `Backup ${backupFormat === 'origin' ? 'importado da origem' : 'restaurado'}: ${summary.tasks} tarefas, ${summary.projects} projetos, ${summary.tags} etiquetas.` +
-          (summary.skipped.length > 0 ? ` Modelos ignorados: ${summary.skipped.join(', ')}.` : '') +
+        `Backup restaurado: ${summary.tasks} tarefas, ${summary.projects} projetos, ${summary.tags} etiquetas.` +
           (summary.safetyCopy ? ` Cópia de segurança: ${summary.safetyCopy}.` : ''),
       );
     } catch (cause) {
@@ -79,8 +74,6 @@ export function useBackupManager({ saving, setSaving, setError, afterRestore }: 
     restoreTarget,
     setRestoreTarget,
     backupStatus,
-    backupFormat,
-    setBackupFormat,
     exportBackup,
     openBackups,
     restoreBackup,

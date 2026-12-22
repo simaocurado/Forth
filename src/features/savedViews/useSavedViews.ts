@@ -11,6 +11,7 @@ type Params = {
   setIsPomodoroView: Dispatch<SetStateAction<boolean>>;
   setIsSettingsView: Dispatch<SetStateAction<boolean>>;
   setPlanningView: Dispatch<SetStateAction<'none' | 'planner' | 'schedule' | 'ideas'>>;
+  closeProjectPages: () => void;
 };
 
 export function useSavedViews({
@@ -22,6 +23,7 @@ export function useSavedViews({
   setIsPomodoroView,
   setIsSettingsView,
   setPlanningView,
+  closeProjectPages,
 }: Params) {
   const [savedViews, setSavedViews] = useState<SavedView[]>([]);
   const [activeViewId, setActiveViewId] = useState<string | null>(null);
@@ -33,6 +35,7 @@ export function useSavedViews({
   const [viewDrop, setViewDrop] = useState<{ viewId: string; position: 'before' | 'after' } | null>(null);
 
   function selectSavedView(viewId: string) {
+    closeProjectPages();
     setActiveViewId(viewId);
     setIsSearchView(false);
     setIsPomodoroView(false);

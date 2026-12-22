@@ -108,9 +108,10 @@ pub(crate) fn list_project_folders(
 pub(crate) fn create_project_folder(
     title: String,
     parent_id: Option<String>,
+    color: Option<String>,
     store: tauri::State<'_, TaskStore>,
 ) -> Result<ProjectFolder, String> {
-    store.create_project_folder(&title, parent_id.as_deref())
+    store.create_project_folder(&title, parent_id.as_deref(), color.as_deref())
 }
 
 #[tauri::command]
@@ -120,6 +121,16 @@ pub(crate) fn rename_project_folder(
     store: tauri::State<'_, TaskStore>,
 ) -> Result<ProjectFolder, String> {
     store.rename_project_folder(&folder_id, &title)
+}
+
+#[tauri::command]
+pub(crate) fn update_project_folder(
+    folder_id: String,
+    title: String,
+    color: Option<String>,
+    store: tauri::State<'_, TaskStore>,
+) -> Result<ProjectFolder, String> {
+    store.update_project_folder(&folder_id, &title, color.as_deref())
 }
 
 #[tauri::command]

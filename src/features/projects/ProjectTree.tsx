@@ -61,6 +61,8 @@ export default function ProjectTree({
   canMoveFolderInto,
   moveFolderTo,
 }: Props) {
+  const INDENT_PER_LEVEL = 22;
+
   function renderProjectRow(project: Project, depth: number) {
     const isActive = project.id === activeProjectId && !isTagView && isTaskView;
     const dropPosition = projectDrop?.kind === 'project' && projectDrop.projectId === project.id ? projectDrop.position : null;
@@ -73,7 +75,7 @@ export default function ProjectTree({
       <button
         type="button"
         className={['project-link', isActive ? 'active' : '', draggingProjectId === project.id ? 'dragging' : ''].filter(Boolean).join(' ')}
-        style={{ paddingLeft: `${17 + depth * 14}px` }}
+        style={{ paddingLeft: `${17 + depth * INDENT_PER_LEVEL}px` }}
         onPointerDown={(event) => {
           if (saving || event.button !== 0) return;
           suppressProjectClickRef.current = false;
@@ -119,7 +121,7 @@ export default function ProjectTree({
       <div className={projectDrop?.kind === 'folder-order' && projectDrop.folderId === folder.id ? `folder-node drop-${projectDrop.position}` : 'folder-node'} key={folder.id}>
         <div
           className={projectDrop?.kind === 'folder' && projectDrop.folderId === folder.id ? 'folder-row drop-inside' : 'folder-row'}
-          style={{ paddingLeft: `${8 + depth * 14}px` }}
+          style={{ paddingLeft: `${8 + depth * INDENT_PER_LEVEL}px` }}
           data-folder-drop={folder.id}
           onDragOver={(event) => {
             const movingFolder = draggingFolderRef.current;
@@ -168,7 +170,7 @@ export default function ProjectTree({
             title={expanded ? `Recolher ${folder.title}` : `Expandir ${folder.title}`}
           >
             <Icon name={expanded ? 'expand_more' : 'chevron_right'} />
-            <Icon name={expanded ? 'folder_open' : 'folder'} className="folder-icon" />
+            <Icon name={expanded ? 'folder_open' : 'folder'} className="folder-icon" style={folder.color ? { color: folder.color } : undefined} />
             <span className="folder-title">{folder.title}</span>
           </button>
           <button

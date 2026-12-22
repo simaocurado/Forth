@@ -369,3 +369,12 @@ pub(crate) fn migrate_v24_to_v25(connection: &Connection) -> rusqlite::Result<()
          COMMIT;",
     )
 }
+
+pub(crate) fn migrate_v25_to_v26(connection: &Connection) -> rusqlite::Result<()> {
+    connection.execute_batch(
+        "BEGIN;
+         ALTER TABLE project_folders ADD COLUMN color TEXT;
+         PRAGMA user_version = 26;
+         COMMIT;",
+    )
+}

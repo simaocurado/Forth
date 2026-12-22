@@ -42,4 +42,5 @@ pub struct ProjectFolder {
     pub title: String,
     pub order_key: i64,
     pub parent_id: Option<String>,
+    pub color: Option<String>,
 }
