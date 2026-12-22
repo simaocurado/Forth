@@ -4,6 +4,8 @@ export type Project = {
   isEnableBacklog: boolean;
   isHiddenFromMenu: boolean;
   folderId: string | null;
+  icon: string | null;
+  color: string | null;
 };
 
 export type ProjectFolder = {

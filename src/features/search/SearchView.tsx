@@ -1,9 +1,11 @@
-import type { TaskSearchResponse, TaskSearchResult } from './types/search';
-import type { Project } from './types/project';
+import type { TaskSearchResponse, TaskSearchResult } from '../../types/search';
+import type { Project } from '../../types/project';
+import Icon from '../../components/Icon';
 
 type Props = {
   query: string;
   onQueryChange: (query: string) => void;
+  onClose: () => void;
   includeCompleted: boolean;
   onIncludeCompletedChange: (include: boolean) => void;
   response: TaskSearchResponse | null;
@@ -16,6 +18,7 @@ type Props = {
 export default function SearchView({
   query,
   onQueryChange,
+  onClose,
   includeCompleted,
   onIncludeCompletedChange,
   response,
@@ -27,20 +30,10 @@ export default function SearchView({
   return (
     <section className="search-view" aria-label="Pesquisa global">
       <div className="search-controls">
-        <label className="visually-hidden" htmlFor="global-search">Pesquisar tarefas</label>
-        <div className="search-input-wrap">
-          <span aria-hidden="true">⌕</span>
-          <input
-            id="global-search"
-            autoFocus
-            type="search"
-            maxLength={200}
-            value={query}
-            onChange={(event) => onQueryChange(event.target.value)}
-            placeholder="Pesquisar projetos, tarefas, notas e etiquetas"
-            autoComplete="off"
-          />
-        </div>
+        <label className="search-input-wrap" htmlFor="global-search">
+          <Icon name="search" />
+          <input id="global-search" type="search" maxLength={200} value={query} onChange={(event) => onQueryChange(event.target.value)} onKeyDown={(event) => { if (event.key === 'Escape') { event.preventDefault(); onClose(); } }} placeholder="Pesquisar tarefas e projetos" aria-label="Pesquisar projetos e tarefas" autoComplete="off" />
+        </label>
         <label className="search-completed-toggle">
           <input type="checkbox" checked={includeCompleted} onChange={(event) => onIncludeCompletedChange(event.target.checked)} />
           Incluir concluídas

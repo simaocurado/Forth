@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import type { Task } from './types/task';
-import type { Project } from './types/project';
-import { formatClock, formatDuration, localDateTimeInput } from './date';
+import type { Task } from '../../types/task';
+import type { Project } from '../../types/project';
+import { formatClock, formatDuration, localDateTimeInput } from '../../lib/date';
+import Icon from '../../components/Icon';
+import TaskScheduleDialog from './TaskScheduleDialog';
+import { prepareCompletionSound } from './completionSound';
 
 type Props = {
   task: Task;
@@ -19,7 +22,9 @@ type Props = {
   backlogEnabled: boolean;
   onSetBacklog: (id: string, isBacklog: boolean) => Promise<void>;
   onUpdateTitle: (id: string, title: string) => Promise<boolean>;
-  onSetDone: (id: string, isDone: boolean) => Promise<void>;
+  onSetDone: (id: string, isDone: boolean) => Promise<boolean>;
+  onOpenDetails: (task: Task) => void;
+  completionSoundEnabled: boolean;
   onMoveTask: (id: string, direction: 'up' | 'down' | 'top' | 'bottom') => Promise<void>;
   onDuplicateTask: (id: string) => Promise<void>;
   availableProjects: Project[];
@@ -30,6 +35,7 @@ type Props = {
   onRequestDelete: (task: Task) => void;
   onRequestNotes: (task: Task) => void;
   onRequestTags: (task: Task) => void;
+  onRequestRepeat: (task: Task) => void;
   timerRunning: boolean;
   elapsedMs: number;
   todayMs: number;
@@ -55,6 +61,8 @@ export default function TaskRow({
   onSetBacklog,
   onUpdateTitle,
   onSetDone,
+  onOpenDetails,
+  completionSoundEnabled,
   onMoveTask,
   onDuplicateTask,
   availableProjects,
@@ -65,6 +73,7 @@ export default function TaskRow({
   onRequestDelete,
   onRequestNotes,
   onRequestTags,
+  onRequestRepeat,
   timerRunning,
   elapsedMs,
   todayMs,
@@ -81,6 +90,27 @@ export default function TaskRow({
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const [projectPickerOpen, setProjectPickerOpen] = useState(false);
   const [nestPickerOpen, setNestPickerOpen] = useState(false);
+  const [completing, setCompleting] = useState(false);
+  const [scheduleOpen, setScheduleOpen] = useState(false);
+
+  async function changeDone(next: boolean) {
+    if (completing) return;
+    if (next) {
+      if (completionSoundEnabled) prepareCompletionSound();
+      setCompleting(true);
+      if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) await new Promise((resolve) => window.setTimeout(resolve, 190));
+    }
+    await onSetDone(task.id, next);
+    setCompleting(false);
+  }
+
+  const scheduledDay = task.dueDay ?? (task.dueWithTime === null ? null : localDateTimeInput(task.dueWithTime).slice(0, 10));
+  const scheduledForToday = scheduledDay === todayDay;
+  const scheduleLabel = scheduledDay ? scheduledForToday ? 'Hoje' : `${scheduledDay.slice(8, 10)}/${scheduledDay.slice(5, 7)}` : null;
+  function scheduleClick() {
+    if (scheduledDay) setScheduleOpen((open) => !open);
+    else void onScheduleForToday(task.id);
+  }
 
   useEffect(() => {
     if (!menuPosition) return;
@@ -159,7 +189,7 @@ export default function TaskRow({
     <li
       id={`task-${task.id}`}
       ref={row}
-      className={task.isDone ? 'task-row is-done' : 'task-row'}
+      className={`${task.isDone ? 'task-row is-done' : 'task-row'}${completing ? ' is-completing' : ''}`}
       data-subtask={isNested ? 'true' : undefined}
       tabIndex={0}
       onContextMenu={(event) => {
@@ -191,8 +221,8 @@ export default function TaskRow({
       <input
         type="checkbox"
         checked={task.isDone}
-        disabled={disabled}
-        onChange={(event) => void onSetDone(task.id, event.target.checked)}
+        disabled={disabled || completing}
+        onChange={(event) => void changeDone(event.target.checked)}
         aria-label={task.isDone ? `Reabrir ${task.title}` : `Concluir ${task.title}`}
       />
       <div className="task-main">
@@ -264,24 +294,11 @@ export default function TaskRow({
           </div>
         )}
       </div>
-      <button
-        className="task-menu-button"
-        type="button"
-        disabled={disabled}
-        aria-label={`Ações de ${task.title}`}
-        aria-haspopup="menu"
-        aria-expanded={menuPosition !== null}
-        onClick={(event) => {
-          if (menuPosition) {
-            setMenuPosition(null);
-          } else {
-            const bounds = event.currentTarget.getBoundingClientRect();
-            openMenu(bounds.left, bounds.bottom + 4);
-          }
-        }}
-      >
-        ⋮
-      </button>
+      <div className="task-row-quick-actions" aria-label={`Ações rápidas de ${task.title}`}>
+        <button type="button" disabled={disabled} onClick={() => timerRunning ? void onStopTimer() : void onStartTimer(task.id)} aria-label={timerRunning ? `Parar cronómetro de ${task.title}` : `Iniciar cronómetro de ${task.title}`} title={timerRunning ? 'Parar cronómetro' : 'Iniciar cronómetro'}><Icon name={timerRunning ? 'pause' : 'play_arrow'} /></button>
+        <div className="task-row-schedule-wrap"><button type="button" disabled={disabled} className={`task-row-schedule-button${scheduledDay ? ' has-date' : ''}`} onClick={scheduleClick} aria-label={scheduledDay ? `Alterar agendamento de ${task.title}: ${scheduleLabel}` : `Agendar ${task.title} para hoje`} aria-expanded={scheduleOpen} title={scheduledDay ? `Agendada para ${scheduleLabel} · Alterar` : 'Agendar para hoje'}><Icon name={scheduledDay && !scheduledForToday ? 'event' : 'wb_sunny'} />{scheduleLabel && <span className="task-row-schedule-label">{scheduleLabel}</span>}</button>{scheduleOpen && <TaskScheduleDialog task={task} todayDay={todayDay} onClose={() => setScheduleOpen(false)} onSetDueDay={onSetDueDay} onSetDueWithTime={onSetDueWithTime} onRequestRepeat={onRequestRepeat} />}</div>
+        <button type="button" disabled={disabled} onClick={() => onOpenDetails(task)} aria-label={`Abrir detalhes de ${task.title}`} title="Abrir detalhes"><Icon name="dock_to_right" /></button>
+      </div>
       {menuPosition && (
         <div
           ref={menuRef}
@@ -322,9 +339,10 @@ export default function TaskRow({
           ) : (
             <>
               <button role="menuitem" type="button" onClick={() => { closeMenu(); startEditing(); }}>Editar título</button>
-              <button role="menuitem" type="button" onClick={() => { closeMenu(); void onSetDone(task.id, !task.isDone); }}>{task.isDone ? 'Reabrir' : 'Concluir'}</button>
+              <button role="menuitem" type="button" onClick={() => { closeMenu(); void changeDone(!task.isDone); }}>{task.isDone ? 'Reabrir' : 'Concluir'}</button>
               <button role="menuitem" type="button" onClick={() => { closeMenu(); onRequestNotes(task); }}>Editar notas</button>
               <button role="menuitem" type="button" onClick={() => { closeMenu(); onRequestTags(task); }}>Etiquetas…</button>
+              {!task.parentId && <button role="menuitem" type="button" onClick={() => { closeMenu(); onRequestRepeat(task); }}>Repetir…</button>}
               {timerRunning
                 ? <button role="menuitem" type="button" onClick={() => { closeMenu(); void onStopTimer(); }}>Parar contagem</button>
                 : <button role="menuitem" type="button" onClick={() => { closeMenu(); void onStartTimer(task.id); }}>Iniciar contagem</button>}
