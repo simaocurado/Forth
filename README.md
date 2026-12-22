@@ -56,10 +56,10 @@ cd src-tauri && cargo test
 
 O Tauri usa bibliotecas nativas de cada sistema; não é recomendado tentar cross-compilar Windows/Linux a partir do macOS. O caminho fiável é compilar em cada sistema ou usar o workflow de GitHub Actions em `.github/workflows/build-desktop.yml`:
 
-- em **Actions → Build desktop apps → Run workflow**; ou
-- fazendo push de uma tag `v*`, por exemplo `git tag v1.0.0 && git push origin v1.0.0`.
+- em **Actions → Build desktop apps → Run workflow** (gera apenas artefactos); ou
+- fazendo push de uma tag `v*`, por exemplo `git tag v1.0.0 && git push origin v1.0.0` — neste caso o workflow cria também um **draft release** no GitHub com os instaladores dos três sistemas.
 
-O workflow cria três artefactos descarregáveis: `forth-macos` (macOS universal, `.app`/`.dmg`), `forth-linux` (`.deb`/`.AppImage`/`.rpm`) e `forth-windows` (`.msi`/`.exe`). Localmente:
+O workflow cria três artefactos descarregáveis: `forth-macos` (macOS universal, `.app`/`.dmg`), `forth-linux` (`.deb`/`.AppImage`/`.rpm`) e `forth-windows` (`.msi`/`.exe`). Em pushes de tags `v*`, os mesmos ficheiros são anexados a um draft release; depois basta abrir **Releases → draft → Publish release**. Localmente:
 
 ```bash
 # macOS (universal/app local)

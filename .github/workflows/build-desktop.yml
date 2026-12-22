@@ -7,7 +7,7 @@ on:
       - "v*"
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -72,7 +72,14 @@ jobs:
 
       - name: Build Tauri app
         uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+          releaseName: ${{ github.ref_type == 'tag' && format('Forth {0}', github.ref_name) || '' }}
+          releaseBody: ${{ github.ref_type == 'tag' && format('Instaladores do Forth {0} para macOS, Linux e Windows.', github.ref_name) || '' }}
+          releaseDraft: true
+          prerelease: false
           args: ${{ matrix.target != '' && format('--target {0}', matrix.target) || '' }} --config src-tauri/tauri.bundle.conf.json
 
       - name: Upload bundles
