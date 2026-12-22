@@ -6,6 +6,8 @@ import type { Timer } from '../../types/timer';
 import Icon from '../../components/Icon';
 import TaskRow from './TaskRow';
 import EmptyTaskState from './EmptyTaskState';
+import TaskSortControl from './TaskSortControl';
+import { sortTasks, type TaskSort } from './taskSort';
 
 type Props = {
   desktop: boolean;
@@ -20,6 +22,8 @@ type Props = {
   parentTasks: Task[];
   childrenByParent: Map<string, Task[]>;
   firstBacklogIndex: number;
+  sort: TaskSort;
+  onSortChange: (sort: TaskSort) => void;
   movableTodayCount: number;
   showCompleted: boolean;
   setShowCompleted: Dispatch<SetStateAction<boolean>>;
@@ -77,6 +81,8 @@ export default function TaskListView({
   parentTasks,
   childrenByParent,
   firstBacklogIndex,
+  sort,
+  onSortChange,
   movableTodayCount,
   showCompleted,
   setShowCompleted,
@@ -138,15 +144,29 @@ export default function TaskListView({
         ? 'Adiciona uma tarefa com esta etiqueta para a veres aqui.'
         : 'Adiciona a primeira tarefa com o botão abaixo.';
 
+  const manualOrder = sort.field === 'manual';
+  const sortedParentTasks = manualOrder ? parentTasks : (() => {
+    const groups = new Map<string, Task[]>();
+    for (const task of parentTasks) {
+      const key = `${Number(task.isDone)}-${Number(task.isBacklog)}`;
+      const group = groups.get(key) ?? [];
+      group.push(task);
+      groups.set(key, group);
+    }
+    return [...groups.values()].flatMap((group) => sortTasks(group, sort));
+  })();
+  const sortedFirstBacklogIndex = manualOrder ? firstBacklogIndex : sortedParentTasks.findIndex((task) => !task.isDone && task.isBacklog);
+  const orderedChildren = (parent: Task) => manualOrder ? (childrenByParent.get(parent.id) ?? []) : sortTasks(childrenByParent.get(parent.id) ?? [], sort);
+
   function renderParentRows(parent: Task, parentIndex: number) {
-    const children = childrenByParent.get(parent.id) ?? [];
+    const children = orderedChildren(parent);
     const rows = [parent, ...children].map((task, index) => (
       <TaskRow
         key={task.id}
         task={task}
         disabled={saving}
-        canMoveUp={isTagView ? false : isTodayView ? index === 0 && !task.isDone && parentIndex > 0 : (index === 0 ? parentIndex > 0 && parentTasks[parentIndex - 1].isDone === task.isDone && parentTasks[parentIndex - 1].isBacklog === task.isBacklog : index > 1)}
-        canMoveDown={isTagView ? false : isTodayView ? index === 0 && !task.isDone && parentIndex < movableTodayCount - 1 : (index === 0 ? parentIndex < parentTasks.length - 1 && parentTasks[parentIndex + 1].isDone === task.isDone && parentTasks[parentIndex + 1].isBacklog === task.isBacklog : index < children.length)}
+        canMoveUp={!manualOrder || isTagView ? false : isTodayView ? index === 0 && !task.isDone && parentIndex > 0 : (index === 0 ? parentIndex > 0 && sortedParentTasks[parentIndex - 1].isDone === task.isDone && sortedParentTasks[parentIndex - 1].isBacklog === task.isBacklog : index > 1)}
+        canMoveDown={!manualOrder || isTagView ? false : isTodayView ? index === 0 && !task.isDone && parentIndex < movableTodayCount - 1 : (index === 0 ? parentIndex < sortedParentTasks.length - 1 && sortedParentTasks[parentIndex + 1].isDone === task.isDone && sortedParentTasks[parentIndex + 1].isBacklog === task.isBacklog : index < children.length)}
         canAddSubtask={!parent.isDone && !(index === 0 && task.parentId !== null)}
         isNested={index > 0}
         projectTitle={isTodayView || isTagView ? projects.find((project) => project.id === task.projectId)?.title : undefined}
@@ -163,7 +183,7 @@ export default function TaskListView({
         onMoveTask={moveTask}
         onDuplicateTask={duplicateTask}
         availableProjects={projects.filter((project) => project.id !== task.projectId)}
-        nestTargets={parentTasks.filter((candidate) => !candidate.parentId && !candidate.isDone && candidate.id !== task.id && candidate.projectId === task.projectId)}
+        nestTargets={sortedParentTasks.filter((candidate) => !candidate.parentId && !candidate.isDone && candidate.id !== task.id && candidate.projectId === task.projectId)}
         onMoveToProject={moveTaskToProject}
         onPromoteSubtask={promoteSubtask}
         onNestTask={nestTask}
@@ -205,21 +225,25 @@ export default function TaskListView({
         </li>,
       );
     }
-    if (!parent.isDone && !isTodayView && !isTagView && activeProject?.isEnableBacklog && parent.isBacklog && parentIndex === firstBacklogIndex) {
+    if (!parent.isDone && !isTodayView && !isTagView && activeProject?.isEnableBacklog && parent.isBacklog && parentIndex === sortedFirstBacklogIndex) {
       rows.unshift(<li className="backlog-heading" key="backlog-heading">Backlog</li>);
     }
     return rows;
   }
 
-  const activeRows = parentTasks.flatMap((parent, parentIndex) => parent.isDone ? [] : renderParentRows(parent, parentIndex));
-  const completedRows = parentTasks.flatMap((parent, parentIndex) => parent.isDone ? renderParentRows(parent, parentIndex) : []);
-  const hasActiveTasks = parentTasks.some((parent) => !parent.isDone);
+  const activeRows = sortedParentTasks.flatMap((parent, parentIndex) => parent.isDone ? [] : renderParentRows(parent, parentIndex));
+  const completedRows = sortedParentTasks.flatMap((parent, parentIndex) => parent.isDone ? renderParentRows(parent, parentIndex) : []);
+  const hasActiveTasks = sortedParentTasks.some((parent) => !parent.isDone);
 
   return (
     <>
       {desktop && isTaskView && !isTagView && activeProject?.isEnableBacklog && <h2 className="list-section-heading">Tarefas</h2>}
 
       {isTaskView && <section aria-label="Lista de tarefas">
+        <div className="task-list-toolbar">
+          <span className="task-list-toolbar-label">{loading ? 'A carregar tarefas…' : `${openTaskCount} ${openTaskCount === 1 ? 'tarefa por concluir' : 'tarefas por concluir'}`}</span>
+          <TaskSortControl id="task-list-sort" sort={sort} onChange={onSortChange} />
+        </div>
         {loading ? (
           <p className="view-loading" role="status"><span className="dialog-spinner" aria-hidden="true" />A carregar tarefas…</p>
         ) : (

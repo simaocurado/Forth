@@ -212,7 +212,7 @@ export default function App() {
     setTasks(await loadTasks(projectId));
   }, [loadTasks]);
 
-  const { theme, setTheme, accent, setAccent, completionSoundEnabled, setCompletionSoundEnabled, sidebarVisibility, setSidebarSection, resetSidebarVisibility } = usePreferences(desktop, setError);
+  const { theme, setTheme, accent, setAccent, completionSoundEnabled, setCompletionSoundEnabled, sidebarVisibility, setSidebarSection, resetSidebarVisibility, taskSort, setTaskSort } = usePreferences(desktop, setError);
   const { searchQuery, setSearchQuery, includeCompleted, setIncludeCompleted, searchResponse, searchLoading } = useSearch(desktop, isSearchView, setError);
   const {
     timer,
@@ -1048,7 +1048,7 @@ export default function App() {
       {desktop && planningView === 'planner' && <PlannerView todayDay={todayDay} dayStart={dayStart} refreshKey={dataVersion} onTasksChanged={() => setDataVersion((version) => version + 1)} onOpenTask={(task) => { void selectProject(task.projectId).then(() => setPendingFocusTaskId(task.id)); }} />}
       {desktop && planningView === 'schedule' && <ScheduleView todayDay={todayDay} refreshKey={dataVersion} projects={projects} onTasksChanged={() => setDataVersion((version) => version + 1)} onOpenTask={(task) => { void selectProject(task.projectId).then(() => setPendingFocusTaskId(task.id)); }} />}
       {desktop && planningView === 'ideas' && <IdeasView />}
-      {desktop && activeSavedView && planningView === 'none' && !isSearchView && !isPomodoroView && !isSettingsView && !viewDialogOpen && <SavedViewPage view={activeSavedView} projects={projects} tags={tags} refreshKey={dataVersion} todayDay={todayDay} completionSoundEnabled={completionSoundEnabled} onTasksChanged={() => setDataVersion((version) => version + 1)} onCreateTag={(tagId) => { setError(null); setTagTitle(templateTagName(tagId) ?? ''); setMissingTagTarget({ viewId: activeSavedView.id, tagId }); setTagDialogOpen(true); }} onViewChange={(updated) => setSavedViews((current) => current.map((view) => view.id === updated.id ? updated : view))} onOpenTask={(task) => { void selectProject(task.projectId).then(() => setPendingFocusTaskId(task.id)); }} />}
+      {desktop && activeSavedView && planningView === 'none' && !isSearchView && !isPomodoroView && !isSettingsView && !viewDialogOpen && <SavedViewPage view={activeSavedView} projects={projects} tags={tags} refreshKey={dataVersion} todayDay={todayDay} completionSoundEnabled={completionSoundEnabled} sort={taskSort} onSortChange={setTaskSort} onTasksChanged={() => setDataVersion((version) => version + 1)} onCreateTag={(tagId) => { setError(null); setTagTitle(templateTagName(tagId) ?? ''); setMissingTagTarget({ viewId: activeSavedView.id, tagId }); setTagDialogOpen(true); }} onViewChange={(updated) => setSavedViews((current) => current.map((view) => view.id === updated.id ? updated : view))} onOpenTask={(task) => { void selectProject(task.projectId).then(() => setPendingFocusTaskId(task.id)); }} />}
       {archivedPageActive && <ArchivedProjectsPage onClose={() => { setArchivedPageOpen(false); setIsSettingsView(true); }} onRestored={async () => { setProjects(await invoke<Project[]>('list_projects')); setDataVersion((version) => version + 1); }} />}
       {projectPageActive && projectPanel && <ProjectPanel project={activeProject ?? null} initialMode={projectPanel} onClose={() => setProjectPanel(null)} onChanged={async (archivedId) => { setProjects(await invoke<Project[]>('list_projects')); if (archivedId && activeProjectId === archivedId) await selectProject(INBOX_PROJECT_ID); setDataVersion((version) => version + 1); }} />}
       {finishDayPageActive && <FinishDayPage day={todayDay} dayStart={dayStart} onClose={() => setFinishDayOpen(false)} onSaved={async () => { if (activeProjectId) await refreshTasks(activeProjectId); setDataVersion((version) => version + 1); }} />}
@@ -1068,6 +1068,8 @@ export default function App() {
         parentTasks={parentTasks}
         childrenByParent={childrenByParent}
         firstBacklogIndex={firstBacklogIndex}
+        sort={taskSort}
+        onSortChange={setTaskSort}
         movableTodayCount={movableTodayCount}
         showCompleted={showCompleted}
         setShowCompleted={setShowCompleted}

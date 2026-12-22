@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type DragEvent, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import Icon from '../../components/Icon';
+import TaskSortControl from '../tasks/TaskSortControl';
+import { sortTasks, type TaskSort } from '../tasks/taskSort';
 import { prepareCompletionSound, playCompletionSound } from '../tasks/completionSound';
 import { matchesSavedViewCriteria, visibleSavedViewTasks } from './savedViewFilters';
 import { kanbanTemplate, matrixTemplate, newSavedViewSection, templateTagName, type SavedViewTemplate } from './savedViewTemplates';
@@ -344,13 +346,15 @@ type PageProps = {
   refreshKey: number;
   todayDay: string;
   completionSoundEnabled: boolean;
+  sort: TaskSort;
+  onSortChange: (sort: TaskSort) => void;
   onOpenTask: (task: Task) => void;
   onViewChange: (view: SavedView) => void;
   onCreateTag: (missingTagId: string) => void;
   onTasksChanged: () => void;
 };
 
-export function SavedViewPage({ view, projects, tags, refreshKey, todayDay, completionSoundEnabled, onOpenTask, onViewChange, onCreateTag, onTasksChanged }: PageProps) {
+export function SavedViewPage({ view, projects, tags, refreshKey, todayDay, completionSoundEnabled, sort, onSortChange, onOpenTask, onViewChange, onCreateTag, onTasksChanged }: PageProps) {
   const [tasks, setTasks] = useState<Task[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -466,6 +470,9 @@ export function SavedViewPage({ view, projects, tags, refreshKey, todayDay, comp
     }
   }
   return <section className={view.layout === 'board' ? `saved-view-page board${view.cols === 2 && view.sections.length === 4 ? ' matrix' : ''}` : 'saved-view-page list'} aria-label={view.title}>
+    <div className="saved-view-toolbar">
+      <TaskSortControl id={`saved-view-sort-${view.id}`} sort={sort} onChange={onSortChange} />
+    </div>
     {missingTagIds.length > 0 && <div className="saved-view-warning" role="status"><Icon name="label" /><span>Etiquetas em falta: {missingTagIds.map((id) => templateTagName(id) ?? 'etiqueta removida').join(', ')}. Cria-as para completar os filtros desta vista.</span><button type="button" onClick={() => onCreateTag(missingTagIds[0])}>Criar {templateTagName(missingTagIds[0]) ?? 'etiqueta'}</button></div>}
     {loading && <p role="status" className="search-message saved-view-loading"><span className="dialog-spinner" aria-hidden="true" />A carregar tarefas…</p>}
     {error && <p role="alert" className="error">{error}</p>}
@@ -473,7 +480,7 @@ export function SavedViewPage({ view, projects, tags, refreshKey, todayDay, comp
     {!loading && !error && <div className="saved-view-panels">{view.sections.map((section) => {
       const missingProjects = section.projectIds.filter((id) => !knownProjects.has(id));
       const choices = projectChoices(section);
-      const visible = visibleTasks(section);
+      const visible = sortTasks(visibleTasks(section), sort);
       return <div className={`saved-view-panel${dropTarget === section.id ? ' drop-target' : ''}`} key={section.id} onDragOver={view.layout === 'board' && dragging ? (event) => { event.preventDefault(); event.dataTransfer.dropEffect = 'move'; if (dropTarget !== section.id) setDropTarget(section.id); const card = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-task-id]') : null; const taskId = card?.dataset.taskId; const after = card ? event.clientY > card.getBoundingClientRect().top + card.getBoundingClientRect().height / 2 : true; setDropHint((current) => current && current.taskId === taskId && current.after === after ? current : taskId ? { taskId, after } : null); } : undefined} onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget as Node)) { setDropTarget(null); setDropHint(null); } }} onDrop={(event) => void dropTask(event, section)}>
         <h2><span>{section.title}</span><span className="saved-view-panel-actions">{visible.length > 0 && <small><Icon name="task_alt" />{visible.length}</small>}<button type="button" className="saved-view-panel-add" aria-label={`Adicionar tarefa a ${section.title}`} title={choices.length === 0 ? 'Sem projeto disponível para esta secção' : section.includedTagIds.some((id) => !knownTags.has(id)) ? 'Cria primeiro as etiquetas em falta' : `Adicionar tarefa a ${section.title}`} disabled={creating || choices.length === 0 || section.includedTagIds.some((id) => !knownTags.has(id))} onClick={() => addingSectionId === section.id ? setAddingSectionId(null) : openAdd(section)}><Icon name="add" /></button></span></h2>
         {missingProjects.length > 0 && <p className="saved-view-missing">Esta secção filtra projetos que já não existem.</p>}

@@ -3,6 +3,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import type { ThemePreference } from './SettingsView';
 import { accentPreset, resolveAccentId, type AccentId } from './accent';
 import { DEFAULT_SIDEBAR_VISIBILITY, readSidebarVisibility, type SidebarSection, type SidebarVisibility } from './sidebarVisibility';
+import { readTaskSort, type TaskSort } from '../tasks/taskSort';
 
 export function usePreferences(desktop: boolean, setError: (error: string | null) => void) {
   const [theme, setTheme] = useState<ThemePreference>(() => {
@@ -12,6 +13,7 @@ export function usePreferences(desktop: boolean, setError: (error: string | null
   const [completionSoundEnabled, setCompletionSoundEnabled] = useState(() => localStorage.getItem('forth-completion-sound') !== 'off');
   const [accent, setAccent] = useState<AccentId>(() => resolveAccentId(localStorage.getItem('forth-accent')));
   const [sidebarVisibility, setSidebarVisibility] = useState<SidebarVisibility>(() => readSidebarVisibility(localStorage.getItem('forth-sidebar-sections')));
+  const [taskSort, setTaskSort] = useState<TaskSort>(() => readTaskSort(localStorage.getItem('forth-task-sort')));
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -29,6 +31,10 @@ export function usePreferences(desktop: boolean, setError: (error: string | null
   useEffect(() => {
     localStorage.setItem('forth-sidebar-sections', JSON.stringify(sidebarVisibility));
   }, [sidebarVisibility]);
+
+  useEffect(() => {
+    localStorage.setItem('forth-task-sort', JSON.stringify(taskSort));
+  }, [taskSort]);
 
   function setSidebarSection(section: SidebarSection, visible: boolean) {
     setSidebarVisibility((current) => ({ ...current, [section]: visible }));
@@ -48,5 +54,7 @@ export function usePreferences(desktop: boolean, setError: (error: string | null
     sidebarVisibility,
     setSidebarSection,
     resetSidebarVisibility,
+    taskSort,
+    setTaskSort,
   };
 }
