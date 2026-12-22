@@ -2,13 +2,12 @@
 
 ## Ao começar
 
-1. Ler `PLANO-MIGRACAO.md`, começando por **Estado do projeto — atualizar a cada sessão** e **Primeira tarefa de implementação**.
-2. Ler `README.md` para os comandos de arranque e verificar o estado real dos ficheiros antes de assumir que uma etapa está feita.
-3. Consultar `../todo` como referência do comportamento da aplicação original. A origem usa Angular + NgRx + Electron; o destino deste projeto usa React + TypeScript + Tauri + Rust.
+1. Ler `README.md` para os comandos de arranque, funcionalidades e arquitetura e verificar o estado real dos ficheiros antes de assumir que uma etapa está feita.
+2. Consultar `../todo` como referência do comportamento da aplicação original quando for necessário comparar comportamentos. A origem usa Angular + NgRx + Electron; o destino deste projeto usa React + TypeScript + Tauri + Rust.
 
 ## Documentação obrigatória em cada alteração
 
-Antes de terminar uma tarefa que mude código, configuração, dados, testes ou decisões, atualizar `PLANO-MIGRACAO.md` na mesma tarefa. A secção **Estado do projeto** deve permitir a outro agente retomar o trabalho sem o contexto da conversa.
+Antes de terminar uma tarefa que mude código, configuração, dados, testes ou decisões, manter `README.md` sincronizado com comandos, funcionalidades e estado de arranque reais e atualizar a documentação em `docs/` quando a alteração o justificar.
 
 Escrever, de forma concreta:
 
@@ -19,7 +18,7 @@ Escrever, de forma concreta:
 - **O que falta ou está bloqueado:** limitações, erros reproduzíveis, riscos de dados/sync e condições necessárias para avançar.
 - **Próximos passos por ordem:** a próxima ação concreta, com ficheiro ou módulo de entrada quando ajudar.
 
-Quando uma fase avançar, atualizar também a tabela de fases e os critérios de conclusão, se necessário. Se criar documentação especializada (por exemplo, matriz de paridade, formato de dados ou decisões), ligar essa documentação a partir do plano. Manter `README.md` sincronizado com os comandos e o estado de arranque reais.
+Quando uma fase avançar, atualizar também a tabela de fases e os critérios de conclusão, se necessário. Se criar documentação especializada (por exemplo, matriz de paridade, formato de dados ou decisões), ligar essa documentação a partir do `README.md` ou de `docs/`.
 
 Não escrever “compilado”, “testado”, “migrado” ou “compatível” sem a verificação correspondente. Registar resultados parciais e falhas com clareza. Não apagar histórico útil de decisões ou problemas ainda relevantes; substituir estados antigos por um resumo atual e indicar o que ficou resolvido.
 

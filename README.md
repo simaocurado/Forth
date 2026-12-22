@@ -1,90 +1,207 @@
-# Forth
+<p align="center">
+  <img src="public/logoForth.png" width="96" alt="Logotipo do Forth" />
+</p>
 
-Port em desenvolvimento do Super Productivity (`../todo`) para React, Tauri e Rust. O núcleo local inclui tarefas e subtarefas, projetos, etiquetas, Hoje, pesquisa parcial, temporizador por tarefa, Pomodoro, backup próprio e Vistas guardadas. SQLite está na versão **26**. Projetos têm configurações básicas, conclusão, arquivo/reabertura, histórico por ano/mês/semana, métricas anuais, mapa de atividade e cópia CSV; Notas permite guardar notas independentes com título, texto livre, gravação automática e anexos próprios até 5 MB por ficheiro, em grelha ou lista. Os dados de hábitos anteriores continuam preservados no backup, embora a vista tenha saído da navegação. Tarefas principais podem repetir diariamente, semanalmente, mensalmente ou anualmente após conclusão. Hoje tem revisão do dia em três passos (Revisão, Avaliar e Plano), com resumo do dia, avaliação por escalas 1–5, reflexão, arquivo das tarefas concluídas e planeamento de disponibilidade e de uma tarefa para amanhã. Planeador mostra a disponibilidade guardada na revisão do dia anterior — editável por dia através da engrenagem de cada coluna —, apresenta tarefas e blocos pessoais e soma ambos no tempo planeado, permitindo arrastar tarefas entre dias (também aceita tarefas arrastadas de outras listas), preservando a hora quando existe. Estas funcionalidades passaram testes Rust e frontend, mas ainda carecem de ensaio na janela Tauri e paridade com a origem. A [matriz de paridade](docs/parity-matrix.md) e o [plano e estado do projeto](PLANO-MIGRACAO.md) registam as limitações. O UI usa Material Symbols da origem com [licença incluída](public/fonts/README.md); oferece Escuro, Luz, Sistema e cor de destaque configurável em Configurações. A barra lateral e o conteúdo têm agora scroll independente, em resposta à captura do utilizador onde a barra terminava antes do Quadro. Nenhuma fase de paridade está concluída.
+<h1 align="center">Forth</h1>
 
-**Horário:** o seletor **Dia / Semana / Mês** na barra permite ver um dia, uma semana de segunda a domingo ou uma grelha mensal com eventos resumidos (clicar num dia abre a vista desse dia); a preferência fica guardada localmente. Na vista diária/semanal, a grelha mostra as 24 horas e permite criar blocos pessoais independentes das tarefas. Um clique num intervalo abre o diálogo **Adicionar**, com escolha entre **Tarefa** (projeto, dia, início/fim; cria a tarefa na lista e agenda-a com estimativa) e **Bloco pessoal** (uma vez ou semanal); arrastar na grelha escolhe o início e o fim em passos de 30 minutos antes de preencher os detalhes. O botão **Adicionar** da barra abre o mesmo diálogo no próximo intervalo de 30 minutos. Blocos existentes e tarefas com dia/hora definidos no agendador aparecem no Horário e podem ser arrastados entre horas e dias (passos de 15 minutos); tarefas são reagendadas com `set_task_due_with_time` e blocos semanais mudam o dia da semana. A pega inferior de cada evento no Horário permite esticá-lo ou encolhê-lo em passos de 15 minutos: tarefas atualizam a estimativa com `set_time_estimate` e blocos guardam novo fim com `save_calendar_block`. Eventos sobrepostos ficam lado a lado em lanes, sem esconder uns aos outros. Clicar num bloco local abre a edição/eliminação com confirmação inline; clicar numa tarefa abre um modal com projeto, dia/hora, duração, estado e notas, com o botão **Ir para tarefa** para abrir o projeto e focar a tarefa. Os dados locais entram no backup Forth. O botão de calendário no cabeçalho abre uma barra lateral direita com o horário de hoje (dia da semana por extenso), eventos sobrepostos em lanes e uma linha do tempo onde tarefas arrastadas de listas, projetos, vistas ou Planeador podem ser largadas num intervalo de 30 minutos para ficarem agendadas nesse dia/hora. Dentro da própria barra, tarefas e blocos podem ser arrastados verticalmente (passos de 15 minutos) ou redimensionados pela pega inferior: tarefas atualizam a estimativa através de `set_time_estimate` e blocos guardam novo início/fim; o resultado reflete-se no badge da lista e no Horário semanal. O Horário não cria tarefas novas nem altera a duração estimada. Integrações com iCalendar e Google Calendar ainda não existem; o formato local reserva campos de origem e identificador externo para evolução futura. Falta suportar blocos que atravessem a meia-noite, resolver sobreposições e ensaiar o fluxo na janela Tauri.
+<p align="center">Tarefas, projetos, notas e tempo num só lugar — local, rápido e sem contas.</p>
 
-**Pomodoro:** a entrada no rodapé abre ciclos independentes de foco e pausas. As durações iniciais são 25, 5 e 15 minutos; **Intervalos** abre um modal para escolher e guardar as três durações, com limites visíveis e reposição dos valores iniciais. Alterar intervalos não interrompe uma contagem em curso; uma fase ainda não iniciada recebe a nova duração. É possível iniciar, pausar, reiniciar, escolher a fase e avançar. O prazo da sessão, as durações escolhidas e a contagem de sessões concluídas ficam guardados localmente e são retomados ao reabrir a app; no fim de cada fase, a próxima fica pronta para início manual. No fim de cada fase toca um som breve de três notas através do áudio da app. Fora da página Pomodoro, uma sessão em curso ou em pausa mostra um indicador flutuante compacto com tempo restante, fase, progresso, botão pausar/continuar e clique para abrir a vista Pomodoro. O Pomodoro não altera nem regista tempo em tarefas. Os tempos de trabalho mantêm-se nas próprias tarefas, controlados pelo Play e mostrados nos detalhes.
+<p align="center">
+  <a href="https://github.com/simaocurado/Forth/releases">Transferências</a>
+  ·
+  <a href="#funcionalidades">Funcionalidades</a>
+  ·
+  <a href="#desenvolvimento">Desenvolvimento</a>
+  ·
+  <a href="#licença">Licença</a>
+</p>
 
-**Prioridade de UI:** os [prints em `docs/screenshots/`](docs/screenshots/README.md#referência-prioritária-do-ui) definem a linguagem visual que o utilizador vai continuar a atualizar; não é exigida reprodução píxel a píxel. O índice nessa pasta distingue os elementos já implementados dos pendentes e está dividido por barra lateral, vistas/quadros, ciclo de vida do projeto, etiquetas, encerrar o dia e hábitos: olho de visibilidade sempre visível com seletor e estado persistido por projeto (implementado em código, falta ensaio na janela), criação e gestão de pastas (implementado em código), hover suave e menus **⋮** de projetos/pastas/tags (implementados com as ações disponíveis; vistas com editor e menus iniciais), vistas guardadas (Kanban/Matriz de Eisenhower) e secções, configurações de projeto/tag, conclusão/arquivo/histórico/métricas, fluxo **Encerrar o dia** e configuração de hábitos. Ler esse índice antes da próxima alteração de interface. A captura antiga `docs/screenshots/forth/10-12.png` é histórica, não é desenho alvo.
+## Sobre
 
-**Navegação e polimento:** Projetos e Vistas partilham a área central rolável da barra lateral; Pomodoro e Configurações ficam fixos no rodapé. As etiquetas abrem a partir de Configurações. Uma lupa no cabeçalho, junto das ações de tempo e nova tarefa, abre a página Pesquisa; Shift+F faz o mesmo e foca o campo nessa página. A pesquisa agrupa projetos, tarefas e eliminadas em cartões, destaca o termo encontrado, mostra etiquetas/notas/backlog e permite restaurar eliminadas diretamente. O conteúdo principal rola separadamente. O logo e a cor de destaque do Forth (laranja por predefinição, configurável em Configurações → Aspeto) identificam a navegação; o cabeçalho mostra ações disponíveis para a vista atual. O Kanban apresenta uma só mensagem para etiquetas em falta, e Notas apresenta notas em grelha ou lista, com editor e anexos por nota. A lupa foi comparada numa prévia estática em Luz/Escuro e largura estreita; falta ensaiar o fluxo na janela Tauri.
+**Forth** é uma aplicação desktop local para organizar tarefas, projetos, notas e tempo. Funciona offline, guarda os dados numa base SQLite no próprio computador e está disponível para **macOS**, **Windows** e **Linux**.
 
-**Diálogos:** todos os diálogos partilham a base `src/components/Dialog.tsx` (foco inicial, armadilha de Tab, Escape, clique fora e devolução de foco) e um cabeçalho com ícone, título, descrição e fechar. Confirmações, formulários de projeto/etiqueta, notas, etiquetas da tarefa, gestor de etiquetas, backups, repetição e agendamento/prazo foram redesenhados com campos, cartões de opção, estados vazios/carregamento e ações coerentes; o editor de pasta mantém pré-visualização, paleta e cor personalizada. Criar projeto e etiqueta mostra apenas escolhas disponíveis. O editor de hábito oferece ícones visuais; remover uma repetição pede confirmação no próprio diálogo. `SettingsView` foi renovado com ícones reais, pesquisa com limpar, seletor de tema com ícones, interruptor de som e cartões de dados/projetos. Foram adicionadas animações discretas de entrada/pressão e suporte a `prefers-reduced-motion`. Foram inspecionadas prévias estáticas em Luz/Escuro; falta o ensaio interativo dos restantes diálogos e de Configurações na janela Tauri e em janelas pequenas.
+Construída com **Tauri 2**, **Rust**, **React 19**, **TypeScript** e **Vite**, com uma interface em português, tema claro/escuro e atalhos de teclado.
 
-**Encerrar o dia e Notas:** em Hoje, **⋮ → Rever o dia…** abre a página **Encerrar o dia** no conteúdo principal, com **Voltar a Hoje**, Revisão, Avaliar e Plano (sem modal). O seletor permite consultar dias anteriores. **Encerrar o dia** guarda impacto, energia, reflexão e disponibilidade de amanhã, arquiva as tarefas concluídas e os filhos de pais concluídos e cria a tarefa opcional de amanhã numa transação. As tarefas arquivadas podem ser restauradas na Revisão desse dia. A antiga vista Hábitos foi substituída por Notas. Os hábitos já guardados permanecem na base e no backup Forth; não são convertidos em notas e, por agora, não aparecem na navegação. Cada nota tem uma barra de formatação leve (títulos, subtítulos, negrito, itálico, listas, checklist e citação) e um modo **Ler** com tipografia própria; o texto continua guardado como Markdown simples no mesmo campo e entra no backup Forth. Notas guarda cada nota e os respetivos ficheiros locais no backup Forth. O caderno único da versão anterior converte-se numa primeira nota; não há importação de notas de outras aplicações.
+## Funcionalidades
 
-**Repetição de tarefas:** no menu de contexto de uma tarefa principal ou no diálogo de agendamento, **Repetir…** configura início, ciclo diário/semanal/mensal/anual, intervalo, dias da semana, fim e pausa. Ao concluir a tarefa, surge a próxima ocorrência no mesmo projeto, com notas, etiquetas e estimativa. Funciona também ao concluir por botão ou arrasto numa Vista. Datas perdidas são saltadas. Ainda faltam horários, geração antecipada, subtarefas herdadas, exceções e opções avançadas de repetição.
+### Tarefas
 
-**Lista e detalhes das tarefas:** tarefas concluídas ficam num grupo recolhível separado das tarefas por fazer, com checkbox e conteúdo cinzentos e ação para arquivá-las; o arquivo pode ser revertido na revisão do dia correspondente. No cabeçalho, **Play** inicia a contagem da tarefa aberta ou permite escolhê-la quando há várias; **Pausa** para a contagem ativa. No hover de uma linha, **Play** inicia ou para a contagem, o **Sol** sem legenda agenda uma tarefa sem data para o dia lógico atual; só depois de agendada o botão mostra **Sol/Hoje** ou **calendário/DD/MM** e abre o calendário para escolher outro dia, hora ou remover a data, sem fundo laranja de seleção; o outro botão abre os detalhes. Os três pontos e o botão de calendário saíram do hover. A conclusão tem animação breve e um som de confirmação para tarefas e subtarefas na lista e nos cartões das Vistas, configurável em Configurações. O painel lateral permite criar/concluir subtarefas, editar notas, gerir etiquetas e juntar/descarregar/remover anexos locais de até 5 MB cada. Os detalhes da tarefa mostram o tempo registado e a estimativa; Play na tarefa ou no cabeçalho controla a contagem. Os botões **Agendar tarefa** e **Definir prazo** abrem o mesmo calendário do Sol; o primeiro guarda dia/hora e o segundo guarda um prazo independente, sem controlos de hora/repetição. Prazos e anexos entram no backup Forth. A lista usa um badge de data à direita (Hoje ou DD/MM), ações rápidas no hover e metadados discretos com ícones; quando não há tarefas por fazer, todas as listas mostram o estado vazio com o orbe do Forth e o botão Adicione mais. Todas as listas de tarefas e as vistas guardadas têm um seletor **Ordenar por** com **Ordem manual**, **Nome**, **Data**, **Criação** e **Estimativa**, botão de direção e persistência local em `forth-task-sort`; a ordenação não manual mantém os grupos de ativas/backlog/concluídas e desativa a reordenação manual até voltar à ordem manual. O agrupamento foi observado na janela macOS; as interações do painel, o som e os downloads ainda precisam de ensaio na janela.
+- Tarefas e subtarefas, com edição inline do título.
+- Concluir/reabrir com animação breve, som opcional e **Desfazer** após eliminação.
+- Prazos, agendamento por dia ou dia/hora, repetição (diária, semanal, mensal ou anual) e estimativa em minutos.
+- Cronómetro por tarefa e registo de tempo diário.
+- Notas e anexos locais até 5 MB por ficheiro.
+- Etiquetas, backlog, reordenação e menu de contexto com ícones.
+- Ordenação em todas as listas por **Ordem manual**, **Nome**, **Data**, **Criação** ou **Estimativa**, com direção crescente/decrescente.
 
-**Projetos:** uma engrenagem no cabeçalho de um projeto normal abre **Configurações do projeto** como página no conteúdo principal (não um modal), com separadores Configurações, Histórico e Métricas, botão **Voltar ao projeto**, pré-visualização, paleta de cores, seletor de cor personalizada, estado de alterações e cartão de conclusão/arquivo. **⋮** mantém renomear, mover para pasta, backlog, eliminar, **Histórico** e **Métricas**; a Inbox não mostra a engrenagem e é protegida. **Eliminar projeto…** pede confirmação e remove o projeto com as suas tarefas, tempo e anexos. **Histórico** organiza o tempo por ano, mês e semana num painel com cartões de resumo, distribuição mensal em barras, meses expansíveis com detalhe diário e cartões por semana; **Métricas** mostra totais anuais e mapa de calor diário com legenda e resumo de dias ativos; **Arquivadas** lista as tarefas arquivadas do projeto por dia, com metadados e ação **Restaurar**; **Copiar CSV** envia todo o histórico disponível para a área de transferência. Concluir ou arquivar o projeto usa confirmação inline no cartão **Estado do projeto**, sem `window.confirm`. Os **Projetos arquivados** deixaram de aparecer dentro de um projeto e passaram para **Configurações globais → Projetos → Ver projetos arquivados**, numa página própria onde podem ser reabertos; as tarefas arquivadas deixam de aparecer em Hoje, pesquisa ativa e vistas. Ainda faltam exportação para ficheiro, secções próprias e ensaio visual equivalente aos prints da origem.
+### Projetos e pastas
 
-**Tarefas nas Vistas:** o **+** de cada secção cria uma tarefa no projeto escolhido, com as etiquetas, o estado, a data e o backlog exigidos pelos filtros da secção. A criação e a ordem são guardadas numa transação. O quadrado do cartão conclui ou reabre a tarefa; em vistas que separam estados, uma colocação manual antiga deixa de fixar o cartão na coluna anterior. O título abre a tarefa no projeto. `cargo test --locked --offline` passou 59 testes, os 6 testes frontend de filtros/predefinições passaram e `npm run tauri build -- --no-bundle` compilou frontend e backend. Falta ensaio na janela Tauri; arrastar entre colunas com estado Concluído/Por concluir altera agora o estado e a ordem na mesma transação.
+- Projetos com ícone, cor, notas e pastas hierárquicas com cor.
+- **Caixa de entrada** sempre disponível.
+- Concluir, arquivar e reabrir projetos.
+- Separador **Arquivadas** por projeto, com tarefas arquivadas agrupadas por dia e ação **Restaurar**.
+- **Histórico** com resumo anual, distribuição mensal em gráfico, detalhe diário/semanal e cópia CSV.
+- **Métricas** com totais anuais e mapa de calor de atividade.
 
-**Revisão recente:** o olho de Projetos, as pastas e o arrasto de projetos têm persistência SQLite v15 e testes Rust; menus **⋮** de projeto, pasta e tag são parciais. O arrasto evita atualizações repetidas quando o destino não muda; os menus recebem foco de teclado, e a cópia de uma tag inclui subtarefas sem o pai visível. `npm run build` e 52 testes Rust passaram, mas o arrasto e o aspeto dos popovers ainda precisam de ensaio na janela Tauri depois de reiniciar a aplicação.
+### Hoje e Encerrar o dia
 
-**Arrasto de projetos:** o indicador de posição é agora uma linha sobreposta à lista, sem animar a altura das linhas. Esta alteração responde ao atraso reportado ao mover projetos e passou em `npm run build`; falta confirmar a fluidez e todos os destinos de largar na janela nativa.
+- Vista **Hoje** com tarefas agendadas, concluídas e ordenação própria.
+- **Encerrar o dia** como página na aplicação, em três passos: **Revisão**, **Avaliar** e **Plano**.
+- Resumo do dia, escalas de impacto/energia, reflexão, disponibilidade para o dia seguinte e tarefa opcional para amanhã.
+- Arquivamento das tarefas concluídas e restauro posterior.
 
-**Pastas no arrasto:** enquanto arrastas um projeto ou pasta, surge no topo de Projetos o alvo **Mover para Projetos (fora das pastas)**. Uma pasta pode ser largada antes/depois de outra ou no centro de outra pasta para se tornar subpasta. O backend valida e impede ciclos; o movimento e a ordem persistem em SQLite v15. Os 53 testes Rust e `npm run tauri build -- --no-bundle` passaram; falta ensaiar estes gestos na janela.
+### Vistas guardadas
 
-**Vistas guardadas (versão parcial):** no cabeçalho de uma vista, a engrenagem abre uma página dedicada de **Configurações da vista** (com Voltar à vista, nome, disposição Lista/Quadro, secções/colunas em cartões, filtros por projeto/tags/estado/agendamento/backlog e ações Guardar/Excluir); o menu **⋮** mantém duplicar e excluir. O **+** de Vistas continua a abrir o diálogo de criação com modelos Lista simples/Kanban/Matriz, e a criação/edição guarda tudo em SQLite. Colunas do Kanban têm largura fixa de 370px (320px em janela estreita), sem esticar quando a janela é alargada, com scroll horizontal e interno quando existem mais colunas do que espaço, cartões com altura natural; a Matriz 2×2 ocupa toda a largura e a página do Quadro ajusta o número de colunas conforme as secções. O editor oferece predefinições Kanban e Matriz 2×2 e permite subir/descer secções. Ao criar uma vista, **Projeto** aparece no formulário principal, antes de **Personalizar**; a escolha aplica-se a todas as secções, incluindo as três colunas do Kanban. Filtros diferentes por secção continuam em **Personalizar**. As predefinições reutilizam etiquetas existentes pelo nome; quando falta alguma, a vista assinala-a e **Criar Tag** abre o diálogo com o nome preenchido. O menu **⋮** permite editar, duplicar e excluir. O Quadro permite 2–4 colunas por linha (quatro secções com duas colunas formam 2×2). Os cartões abrem a tarefa original e podem ser arrastados entre colunas ou reordenados dentro de uma coluna. Quando os filtros distinguem a coluna de destino, o movimento atualiza as etiquetas; caso contrário, guarda uma colocação manual só nessa vista, sem alterar a tarefa no projeto. A ordem visível é guardada. Faltam filtros avançados da origem (por exemplo datas relativas e prioridade), importação das vistas, limpeza de IDs de tarefas eliminadas e paridade visual. Antes desta etapa, `cargo test --locked --offline` passou 56 testes e `npm run tauri build -- --no-bundle` passou; nesta etapa, `npm run build` e os 6 testes de filtros/predefinições passaram. O gesto e as predefinições ainda não foram ensaiados na janela. O editor e os painéis de Quadro/Matriz seguem o estilo dos prints (acordeão de secções, aviso de tags em falta, linhas de cartões, geometria 2×2 e menu de vista), sem captura atual da janela para confirmar o resultado visual.
+- Vistas em **Lista**, **Kanban** e **Matriz de Eisenhower** (2×2).
+- Secções/colunas com filtros por projeto, etiquetas, estado, agendamento e backlog.
+- Cartões arrastáveis entre colunas, ordem manual guardada e criação rápida de tarefas por secção.
+- Colunas de Kanban com largura fixa e scroll horizontal quando não cabem na janela.
 
-## Arranque
+### Planeador e Horário
 
-Pré-requisitos: Node.js/npm, Rust/Cargo e [dependências de sistema do Tauri](https://v2.tauri.app/start/prerequisites/) para o sistema operativo.
+- **Planeador** de cinco dias com tarefas e blocos pessoais, arrasto entre dias e capacidade configurável por dia através da engrenagem de cada coluna.
+- **Horário** com vistas **Dia**, **Semana** e **Mês**.
+- Blocos pessoais únicos ou semanais, criados por clique ou arrasto, movidos e redimensionados na grelha.
+- Clicar numa tarefa no Horário abre um modal com detalhes e o botão **Ir para tarefa**; clicar num bloco abre a edição/eliminação.
+- Barra lateral **Horário de hoje** com linha do tempo e arrasto de tarefas de qualquer lista para um intervalo de 30 minutos.
+
+### Notas, Pesquisa e Pomodoro
+
+- **Notas** com título, texto em Markdown simples, barra de formatação (títulos, negrito, itálico, listas, checklist, citação), modo **Ler** e anexos locais.
+- **Pesquisa** global (`Shift+F`) agrupada em Projetos, Tarefas e Eliminadas, com destaque do termo e restauro direto.
+- **Pomodoro** com foco, pausa curta e pausa longa, intervalos configuráveis, som no fim da fase e indicador flutuante fora da vista Pomodoro.
+
+### Personalização e dados
+
+- Temas **Escuro**, **Luz** e **Sistema**, com cor de destaque configurável.
+- Barra lateral configurável: ativar/ocultar **Vistas**, **Projetos**, **Planeador**, **Horário**, **Notas** e **Pomodoro**.
+- Interface de configurações com pesquisa, separadores e rodapé com versão, change log, logs e sugestões.
+- **Backups** em JSON do Forth, com exportação, lista de backups e restauro com cópia de segurança prévia.
+- Todos os dados ficam no computador; a aplicação não exige conta nem ligação à internet.
+
+## Instalação
+
+Descarrega o instalador mais recente em [**Releases**](https://github.com/simaocurado/Forth/releases):
+
+| Sistema | Ficheiros |
+| --- | --- |
+| macOS | `Forth_universal.app.tar.gz`, `Forth-1.0.0_universal.dmg` |
+| Windows | `Forth_1.0.0_x64_en-US.msi`, `Forth_1.0.0_x64-setup.exe` |
+| Linux | `Forth_1.0.0_amd64.deb`, `Forth_1.0.0_amd64.AppImage`, `Forth-1.0.0-1.x86_64.rpm` |
+
+> As builds são locais e não assinadas. No macOS pode ser necessário abrir com **botão direito → Abrir** ou permitir nas Definições de Privacidade e Segurança; no Windows, o SmartScreen pode pedir **Mais informações → Executar mesmo assim**. Em Linux, o AppImage pode precisar de permissão de execução (`chmod +x`).
+
+## Desenvolvimento
+
+Pré-requisitos: **Node.js/npm**, **Rust/Cargo** e as [dependências de sistema do Tauri](https://v2.tauri.app/start/prerequisites/) para o sistema operativo.
 
 ```bash
 npm install
 npm run tauri dev
 ```
 
-No modo de desenvolvimento, alterações em React atualizam a janela automaticamente; alterações na configuração da janela ou em Rust exigem reiniciar o Tauri. Uma aplicação instalada requer uma nova build para receber alterações. Se a porta 1420 já estiver ocupada por uma instância Forth/Vite, usa essa janela ou encerra-a antes de iniciar outra. No macOS, a janela inicia em 1463×949, com a barra de título sobreposta; o utilizador confirmou que o cabeçalho permite arrastá-la. A opção `hiddenTitle` para ocultar o título nativo exige novo reinício e observação.
-
-Para validar separadamente:
+Para validar:
 
 ```bash
 npm run build
-npm run test:date
-node --test tests/savedViewFilters.test.mjs
-cd src-tauri && cargo test
+node --test tests/*.test.mjs
+cd src-tauri && cargo test --locked
 ```
 
-`npm run tauri build` compila também o executável nativo `src-tauri/target/release/forth`. O logotipo atual fornecido pelo utilizador é `public/logoForth.png` (1024×1024); é usado diretamente no logotipo da interface (`src/app/App.tsx`) e como favicon (`index.html`), e foi copiado para `src-tauri/icons/source.png` e `src-tauri/icons/logo.png`. Os ícones normais derivam de `src-tauri/icons/source.png` (`npm run tauri icon src-tauri/icons/source.png`). O pacote macOS usa `src-tauri/icons/logo.icns`/`icon.icns`, gerados a partir de `src-tauri/icons/macos-source.png` (corpo de 824 px centrado em 1024 px para o Dock). Para criar um pacote macOS local com ícone no Dock, usar `npm run tauri build -- --bundles app --config src-tauri/tauri.bundle.conf.json --no-sign` e abrir `src-tauri/target/release/bundle/macos/Forth.app` (ou copiar para `/Applications`). O empacotamento normal permanece desativado em `tauri.conf.json` enquanto o identificador for provisório; `src-tauri/tauri.bundle.conf.json` ativa-o apenas quando é passado em `--config`. O identificador Tauri continua `dev.todorust.desktop` para conservar o diretório da base de dados local já existente.
-
-### Compilar para macOS, Windows e Linux
-
-O Tauri usa bibliotecas nativas de cada sistema; não é recomendado tentar cross-compilar Windows/Linux a partir do macOS. O caminho fiável é compilar em cada sistema ou usar o workflow de GitHub Actions em `.github/workflows/build-desktop.yml`:
-
-- em **Actions → Build desktop apps → Run workflow** (gera apenas artefactos); ou
-- fazendo push de uma tag `v*`, por exemplo `git tag v1.0.0 && git push origin v1.0.0` — neste caso o workflow cria também um **draft release** no GitHub com os instaladores dos três sistemas.
-
-O workflow cria três artefactos descarregáveis: `forth-macos` (macOS universal, `.app`/`.dmg`), `forth-linux` (`.deb`/`.AppImage`/`.rpm`) e `forth-windows` (`.msi`/`.exe`). Em pushes de tags `v*`, os mesmos ficheiros são anexados a um draft release; depois basta abrir **Releases → draft → Publish release**. Localmente:
+### Build local
 
 ```bash
-# macOS (universal/app local)
-npm ci
+# Executável nativo (sem bundle)
+npm run tauri build -- --no-bundle
+
+# macOS: aplicação .app com ícone
 npm run tauri build -- --bundles app --config src-tauri/tauri.bundle.conf.json --no-sign
 
-# Linux (Ubuntu/Debian: instalar primeiro as dependências Tauri/WebKitGTK)
-npm ci
-npm run tauri build -- --config src-tauri/tauri.bundle.conf.json
-
-# Windows (PowerShell, com Node, Rust e WebView2)
-npm ci
+# Linux / Windows: gerar bundles no respetivo sistema
 npm run tauri build -- --config src-tauri/tauri.bundle.conf.json
 ```
 
-Em Linux, as dependências usadas pelo workflow incluem `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `libssl-dev`, `patchelf`, `build-essential` e `curl`. As builds são locais e não assinadas; para distribuir sem avisos de segurança noutros computadores será necessário assinar/notarizar (macOS/Windows) e empacotar para a distribuição Linux escolhida.
+O executável simples fica em `src-tauri/target/release/forth`; no macOS, o bundle fica em `src-tauri/target/release/bundle/macos/Forth.app`.
 
-O backend Rust define `backend_status`, `list_tasks` e `create_task`. `npm run dev` abre só o frontend no browser e indica que o backend nativo não está presente. A base SQLite fica no diretório de dados da aplicação definido pelo Tauri. **Configurações → Dados locais** permite criar um backup JSON em `<dados>/backups/` e restaurar um backup existente; restaurar substitui todos os dados atuais e guarda antes uma cópia `pre-import-*.sqlite3` na mesma pasta. O temporizador ativo não faz parte do backup. O diálogo **Backups…** lista os backups Forth disponíveis e permite restaurá-los com confirmação. No final de Configurações há um rodapé fixo com a versão `Forth App v1.0.0`, **Change log**, **Verificar atualizações**, **Logs**, o link **Sugestões** (abre `APP_WEBSITE` em `src/lib/appInfo.ts`) e o crédito **Feito por Simão Curado**. Configurações está organizada nos separadores **Geral** (Tarefas e Projetos arquivados), **Aspeto** (tema, cor e secções visíveis na barra lateral), **Etiquetas** e **Dados** (exportar e restaurar backups), com pesquisa em todas as secções. Em **Aspeto → Barra lateral** é possível ativar ou ocultar **Vistas**, **Projetos**, **Planeador**, **Horário**, **Notas** e **Pomodoro** (Hoje e Configurações ficam sempre visíveis), com persistência local em `forth-sidebar-sections`.
-Existem também comandos para editar, concluir/reabrir, remover e restaurar tarefas. O **+** no cabeçalho abre o campo de nova tarefa; Escape fecha-o e limpa o rascunho. O botão Play/Pausa do cabeçalho inicia ou para a contagem da tarefa escolhida; notificações, favoritos, sync e notas independentes aparecem apenas como indicadores indisponíveis nesta fatia visual. No ecrã provisório, clica no título para editar; sair do campo guarda a alteração. A remoção pede confirmação e mostra **Desfazer** durante cinco segundos.
-Com uma linha de tarefa focada, Backspace abre a confirmação de remoção; Escape cancela a confirmação ou a edição do título.
-O menu de uma tarefa ou subtarefa inclui **Editar notas** e **Etiquetas…** e usa um menu de contexto compacto com ícones. As etiquetas são criadas no diálogo, associadas por caixa de verificação e aparecem como chips na linha; a pesquisa também encontra títulos de etiquetas. Em **Configurações → Etiquetas**, **Ver etiquetas** abre a lista; escolher uma mostra as tarefas com essa etiqueta em todos os projetos, com o nome do projeto em cada linha. A etiqueta ativa é guardada em SQLite e reposta ao reabrir a aplicação (só se a etiqueta ainda existir). **Gerir etiquetas…** em **Configurações → Etiquetas** permite renomear e eliminar etiquetas; eliminar retira a etiqueta das tarefas sem as apagar. O editor guarda texto simples em SQLite; uma linha com notas mostra o indicador **Notas**. A duplicação copia as notas da tarefa e das subtarefas. Esta versão ainda não tem o editor rico nem notas independentes de outras aplicações; os anexos são locais no painel de detalhes.
-Escolhe um projeto na barra lateral, que abre expandida. A seta no topo recolhe ou expande os nomes; os grupos Vistas e Projetos também recolhem e expandem. O olho em Projetos abre um menu para mostrar ou ocultar individualmente a Inbox e cada projeto; o menu mantém-se aberto ao alternar vários projetos e fecha ao clicar fora, Escape ou no próprio botão. A escolha é guardada em SQLite e só afeta o menu lateral, não as tarefas nem os destinos de movimento. O ícone de pasta em Projetos cria uma pasta ou subpasta; as pastas aparecem na barra, expandem/recolhem, têm cor configurável no ícone e podem ser editadas (nome e cor), renomeadas ou eliminadas por **⋮** (ao eliminar, projetos e subpastas passam para o nível superior). A cor da pasta é guardada em SQLite v26 e incluída no backup Forth. No menu **⋮** do cabeçalho, **Mover para pasta…** coloca o projeto ativo numa pasta. Também podes arrastar um projeto para o reordenar, soltá-lo sobre uma pasta para o mover para lá, ou soltá-lo no espaço vazio de Projetos para o devolver à raiz. Cada linha de projeto e pasta mostra **⋮** no hover; a lista de etiquetas em Configurações também tem opções por etiqueta: projeto e etiqueta permitem mudar o nome e copiar a lista de tarefas em Markdown; projeto e pasta permitem mover/criar projetos; a etiqueta pode ser eliminada diretamente. Histórico de tempo, métricas simples, configurações básicas, conclusão e arquivo/reabertura estão disponíveis no menu do projeto; secções próprias, colaboração e duplicação de projetos ainda faltam. O **+** de Projetos abre um diálogo de criação com nome e opção de backlog. **Nova etiqueta** na lista de Configurações abre o diálogo de criação. O **+** de Vistas abre um editor que guarda Listas ou Quadros com secções, 2–4 colunas por linha, filtros de tags, tarefas principais, projetos, conclusão, agendamento e backlog em SQLite; cada vista tem **Editar, Duplicar, Excluir**. As tarefas aparecem em cartões que abrem o projeto original. O arrasto entre colunas muda etiquetas quando os filtros distinguem a coluna de origem; sem essa distinção, fixa o cartão apenas nessa vista. A posição é guardada e pode ser alterada dentro da coluna. Regras avançadas ainda faltam. Cor e ícone de projeto são guardados; colaboração ainda falta. As tarefas criadas pertencem ao projeto selecionado. Num projeto normal, **Renomear projeto** no menu **⋮** do cabeçalho abre um diálogo; a Inbox não pode ser renomeada. O projeto ativo é recuperado ao reabrir a aplicação. As tarefas existentes das versões anteriores desta aplicação passam para Inbox na migração da base local.
-Com uma tarefa focada, `a` abre o campo de subtarefa. Enter cria a subtarefa e mantém o campo pronto para a próxima; Escape descarta o rascunho. Remover a tarefa principal remove também as subtarefas visíveis; **Desfazer** restaura as que foram removidas nessa mesma ação.
-O menu de contexto ou Alt+↑/Alt+↓ com a linha focada movem a tarefa dentro do projeto ou a subtarefa dentro da respetiva tarefa principal. A ordem é guardada em SQLite e recuperada ao reiniciar. O menu abre com clique direito, tecla de menu ou Shift+F10; permite editar, concluir/reabrir, editar notas, etiquetas, repetir, adicionar subtarefa, duplicar uma tarefa principal por concluir, mover para cima/baixo/início/fim, mover uma tarefa principal com as suas subtarefas para outro projeto, converter uma subtarefa em tarefa principal e eliminar. Escape fecha o menu. A duplicação copia apenas os campos já presentes no modelo novo. Uma tarefa principal por concluir pode ser movida para dentro de outra do mesmo projeto com **Mover para dentro de…** no menu; se tiver subtarefas, a família acompanha. Ainda não há drag and drop.
-O menu **⋮** do cabeçalho ativa ou desativa o backlog do projeto. Com o backlog ativo, o menu de uma tarefa principal permite movê-la entre tarefas e backlog. Ao desativá-lo, as tarefas regressam ao fim da lista normal; as subtarefas acompanham o pai. Esta operação só muda a posição, sem datas ou agendamento.
-O Play no hover/linha e no cabeçalho inicia ou para a contagem. A **Estimativa (min)** define-se na secção **Tempo** do painel de detalhes e aparece na linha como **de 1h**. A duração acumulada aparece na linha e o tempo a correr atualiza a cada segundo. O temporizador ativo é guardado em SQLite e continua depois de reiniciar; o tempo decorrido com a aplicação fechada ainda conta. O tempo é somado ao total da tarefa e ao dia lógico em que a contagem é parada, que aparece na linha como **hoje**. O total registado e a estimativa aparecem nos detalhes da própria tarefa; o registo diário continua guardado no backend, mas deixou de ter página global. Se a contagem atravessar a meia-noite, o tempo é dividido entre o dia de início e o dia de paragem; intervalos com mais de um dia ficam atribuídos ao dia de início.
-O trilho lateral tem a vista **Hoje**, derivada das datas das tarefas em todos os projetos, incluindo o backlog; também mostra tarefas concluídas no dia lógico. Criar uma tarefa em Hoje coloca-a na Inbox com a data lógica atual. O botão de data na linha (Sol/calendário) abre o calendário para escolher uma data sem hora ou uma data e hora local, agendar para hoje ou limpar a data; o painel de detalhes tem as mesmas ações. Escolher data sem hora limpa a hora anterior e escolher data e hora limpa a data sem hora; **Agendar para hoje** define apenas o dia e não inicia o cronómetro; uma hora anterior é limpa. O cronómetro só começa por uma ação explícita de Play. A vista Hoje usa o horário para determinar o dia. No menu **⋮** do cabeçalho de Hoje, **Início do dia** define a hora a partir da qual começa o dia lógico (por defeito, 00:00); a preferência é guardada em SQLite. A data atualiza quando a aplicação volta a estar visível e a cada minuto. As tarefas abertas visíveis em Hoje podem ser ordenadas com as setas, Alt+↑/Alt+↓ ou o menu; esta ordem é guardada separadamente da ordem dos projetos e começa novamente noutro dia lógico. As tarefas concluídas aparecem no fim por hora de conclusão. Ainda não há drag and drop nem secções na vista Hoje.
-**Pesquisa** abre pela lupa do cabeçalho ou com Shift+F fora de um campo de texto, sem mudar o projeto ativo; o campo fica focado na página Pesquisa e Escape fecha os resultados. Procura títulos de projetos, tarefas e subtarefas, bem como o texto das notas das tarefas, em todos os projetos, incluindo backlog; os projetos aparecem primeiro e o limite total é 50 resultados. Por defeito, omite tarefas concluídas e indica quando só há correspondências concluídas. A opção **Incluir concluídas** mostra-as. Clicar num projeto abre-o; clicar numa tarefa abre o projeto e tenta focar a linha. Uma tarefa com **Eliminada · Restaurar** é recuperada antes da navegação; a pesquisa reserva até cinco lugares para estas tarefas quando há muitas correspondências. Esta recuperação usa a remoção local em SQLite; a versão ainda não procura notas independentes, etiquetas, anexos ou tarefas arquivadas. A pesquisa por título e a navegação até uma tarefa existente foram ensaiadas anteriormente na janela; o novo acesso pelo cabeçalho e a recuperação ainda não.
+### Build para macOS, Windows e Linux
+
+O workflow `.github/workflows/build-desktop.yml` compila automaticamente as três plataformas no GitHub Actions:
+
+- **Actions → Build desktop apps → Run workflow** gera artefactos descarregáveis (`forth-macos`, `forth-linux`, `forth-windows`);
+- enviar uma tag `v*` cria também um **draft release** com os instaladores anexados.
+
+Para lançar uma versão:
+
+```bash
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+Depois basta rever o draft em **Releases** e publicar.
+
+## Estrutura do projeto
+
+```text
+src/
+  app/           # composição da aplicação, navegação e menus
+  components/    # componentes partilhados (Dialog, Icon, ColorField)
+  features/
+    tasks/       # tarefas, subtarefas, ordenação, diálogos e detalhes
+    projects/    # projetos, pastas, histórico, métricas e arquivadas
+    savedViews/  # Lista, Kanban, Matriz e editor de vistas
+    planner/     # Planeador e disponibilidade diária
+    schedule/    # Horário, barra de hoje e arrasto
+    ideas/       # Notas, editor e anexos
+    pomodoro/    # Pomodoro, intervalos e som
+    search/      # pesquisa global
+    settings/    # preferências, temas e barra lateral
+    day/         # Encerrar o dia
+    backup/      # exportação e restauro de backups
+    tags/        # etiquetas
+    time/        # cronómetro por tarefa
+  lib/           # utilitários partilhados (datas, áudio, versão)
+  types/         # tipos TypeScript
+  style.css      # estilos globais
+src-tauri/
+  src/           # backend Rust (comandos, store por domínio, SQLite)
+  icons/         # ícones da aplicação
+  tauri.conf.json
+  tauri.bundle.conf.json
+tests/           # testes de utilitários TypeScript (node --test)
+docs/            # documentação e referências visuais
+```
+
+## Atalhos úteis
+
+| Atalho | Ação |
+| --- | --- |
+| `Shift+F` | Abrir a pesquisa global |
+| `a` (tarefa focada) | Adicionar subtarefa |
+| `Alt+↑` / `Alt+↓` | Mover tarefa ou subtarefa |
+| `Backspace` (tarefa focada) | Pedir eliminação |
+| `Shift+F10` / tecla de menu | Abrir menu de contexto |
+| `Esc` | Fechar diálogo, menu ou edição |
+
+## Dados e privacidade
+
+- Os dados são guardados localmente numa base **SQLite** gerida pelo Tauri.
+- Os backups ficam na pasta de dados da aplicação, em `backups/`.
+- Restaurar um backup substitui os dados atuais e cria antes uma cópia `pre-import-*.sqlite3`.
+- Não existe sincronização na nuvem nem envio de dados para servidores externos.
+
+## Tecnologia
+
+- [Tauri 2](https://v2.tauri.app/) + Rust
+- [React 19](https://react.dev/) + TypeScript + [Vite](https://vite.dev/)
+- SQLite via `rusqlite` (bundled)
+- Material Symbols Outlined ([licença Apache 2.0](public/fonts/LICENSE-APACHE-2.0.txt))
+
+## Licença
+
+Este projeto está licenciado sob a **GNU General Public License v3.0** — consulta [LICENSE](LICENSE).
+
+## Créditos
+
+Feito por **Simão Curado**.
+
+Sugestões, ideias ou problemas: abre uma [issue](https://github.com/simaocurado/Forth/issues) no repositório.
